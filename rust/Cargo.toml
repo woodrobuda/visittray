@@ -1,0 +1,11 @@
+# Copyright 2026 Roy Woods. Research and non-clinical use only. Synthetic data only.
+[workspace]
+resolver = "2"
+members = ["crates/visittray"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+publish = false
+authors = ["Roy Woods"]
+rust-version = "1.85"

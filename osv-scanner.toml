@@ -1,0 +1,41 @@
+# Copyright 2026 Roy Woods. Reviewed OSV exceptions; see docs/SECURITY_ANALYSIS.md.
+
+[[IgnoredVulns]]
+id = "GHSA-5h93-6whr-6q8j"
+ignoreUntil = 2027-02-13T00:00:00Z
+reason = "mcp 1.29.0 is an exact pin of semgrep 1.184.0/1.185.0 (CI-only scanner in requirements/ci-tools-requirements.txt); not shipped, not used at runtime; the affected MCP/OTel code paths are not exercised by 'semgrep scan'. Re-check when semgrep relaxes the pin."
+
+[[IgnoredVulns]]
+id = "GHSA-84m7-p3x7-pcfv"
+ignoreUntil = 2027-02-13T00:00:00Z
+reason = "mcp 1.29.0 is an exact pin of semgrep 1.184.0/1.185.0 (CI-only scanner in requirements/ci-tools-requirements.txt); not shipped, not used at runtime; the affected MCP/OTel code paths are not exercised by 'semgrep scan'. Re-check when semgrep relaxes the pin."
+
+[[IgnoredVulns]]
+id = "GHSA-rwrf-2pqf-9j8j"
+ignoreUntil = 2027-02-13T00:00:00Z
+reason = "mcp 1.29.0 is an exact pin of semgrep 1.184.0/1.185.0 (CI-only scanner in requirements/ci-tools-requirements.txt); not shipped, not used at runtime; the affected MCP/OTel code paths are not exercised by 'semgrep scan'. Re-check when semgrep relaxes the pin."
+
+[[IgnoredVulns]]
+id = "GHSA-w4fh-qvv9-3v23"
+ignoreUntil = 2027-02-13T00:00:00Z
+reason = "mcp 1.29.0 is an exact pin of semgrep 1.184.0/1.185.0 (CI-only scanner in requirements/ci-tools-requirements.txt); not shipped, not used at runtime; the affected MCP/OTel code paths are not exercised by 'semgrep scan'. Re-check when semgrep relaxes the pin."
+
+[[IgnoredVulns]]
+id = "GHSA-mf5v-w3w3-f6cg"
+ignoreUntil = 2027-02-13T00:00:00Z
+reason = "opentelemetry-api 1.37.0 is an exact pin of semgrep 1.184.0/1.185.0 (CI-only scanner in requirements/ci-tools-requirements.txt); not shipped, not used at runtime; the affected MCP/OTel code paths are not exercised by 'semgrep scan'. Re-check when semgrep relaxes the pin."
+
+[[IgnoredVulns]]
+id = "GHSA-xcq7-p3pf-p88h"
+ignoreUntil = 2027-02-13T00:00:00Z
+reason = "opentelemetry-api 1.37.0 is an exact pin of semgrep 1.184.0/1.185.0 (CI-only scanner in requirements/ci-tools-requirements.txt); not shipped, not used at runtime; the affected MCP/OTel code paths are not exercised by 'semgrep scan'. Re-check when semgrep relaxes the pin."
+
+[[IgnoredVulns]]
+id = "GHSA-qx49-fqc8-xw99"
+ignoreUntil = 2027-02-13T00:00:00Z
+reason = "mcp 1.29.0 is an exact pin of semgrep 1.184.0/1.185.0 (CI-only scanner in requirements/ci-tools-requirements.txt); not shipped, not used at runtime; the affected MCP code paths are not exercised by 'semgrep scan'. Re-check when semgrep relaxes the pin."
+
+[[IgnoredVulns]]
+id = "GHSA-53pm-wgxf-c6qf"
+ignoreUntil = 2027-02-13T00:00:00Z
+reason = "wcmatch 8.5.2 is an exact pin of semgrep 1.184.0/1.185.0 (CI-only scanner in requirements/ci-tools-requirements.txt); not shipped, not used at runtime; the affected glob paths are not exercised by 'semgrep scan'. Re-check when semgrep relaxes the pin."

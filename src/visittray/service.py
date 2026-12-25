@@ -1,0 +1,342 @@
+"""Patient communication service on SQLite.
+
+Hardened successor of visittray (ZIP E). Fixes: ``create_person`` failed for
+the README's own example because omitted optional fields were inserted as NULL into NOT NULL
+columns (E-7); provider requests/decisions now validate that the people involved are providers;
+document text helpers no longer interpolate table names; the shared core fixes connection leaks,
+unbounded bodies, the spoofable actor and unaudited reads (E-8).
+"""
+from __future__ import annotations
+
+import sqlite3
+from datetime import date, datetime
+from typing import Any
+
+from .core import BadRequest, NotFound, SQLiteStore, parse_int, parse_text, utc_now
+
+PERSON_TEXT_FIELDS = ("first_name", "middle_name", "last_name", "suffix", "maiden_name", "street", "city",
+                      "state", "postal_code", "phone", "sex", "language")
+PERSON_FIELDS = frozenset({"role", "birth_date", "medical_record_number", *PERSON_TEXT_FIELDS})
+ROLES = frozenset({"patient", "provider", "both"})
+REVIEW_FIELDS = ("provider_name", "referred_provider", "patient_name", "patient_mrn", "summary",
+                 "document_type", "failure_reason")
+CHUNK = 255
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS people (
+    person_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    role TEXT NOT NULL CHECK(role IN ('patient','provider','both')),
+    first_name TEXT NOT NULL DEFAULT '', middle_name TEXT NOT NULL DEFAULT '',
+    last_name TEXT NOT NULL DEFAULT '', suffix TEXT NOT NULL DEFAULT '',
+    maiden_name TEXT NOT NULL DEFAULT '', street TEXT NOT NULL DEFAULT '',
+    city TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT '',
+    postal_code TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '',
+    birth_date TEXT, sex TEXT NOT NULL DEFAULT '', language TEXT NOT NULL DEFAULT '',
+    medical_record_number TEXT UNIQUE, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_people_name ON people(last_name, first_name);
+CREATE TABLE IF NOT EXISTS specializations (
+    specialization_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    short_name TEXT NOT NULL UNIQUE, description TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS provider_specializations (
+    provider_id INTEGER NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+    specialization_id INTEGER NOT NULL REFERENCES specializations(specialization_id),
+    PRIMARY KEY(provider_id, specialization_id)
+);
+CREATE TABLE IF NOT EXISTS appointments (
+    appointment_id TEXT PRIMARY KEY,
+    patient_id INTEGER NOT NULL REFERENCES people(person_id),
+    provider_id INTEGER NOT NULL REFERENCES people(person_id),
+    starts_at TEXT NOT NULL, remarks TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_appointments_patient ON appointments(patient_id, starts_at);
+CREATE TABLE IF NOT EXISTS documents (
+    document_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    patient_id INTEGER NOT NULL REFERENCES people(person_id),
+    provider_id INTEGER NOT NULL REFERENCES people(person_id),
+    created_at TEXT NOT NULL, document_type TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '', referring_provider TEXT NOT NULL DEFAULT '',
+    other_provider TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_documents_patient ON documents(patient_id, created_at);
+CREATE TABLE IF NOT EXISTS document_text (
+    document_id INTEGER NOT NULL REFERENCES documents(document_id) ON DELETE CASCADE,
+    part_number INTEGER NOT NULL, content TEXT NOT NULL, PRIMARY KEY(document_id, part_number)
+);
+CREATE TABLE IF NOT EXISTS provider_requests (
+    document_id INTEGER PRIMARY KEY REFERENCES documents(document_id) ON DELETE CASCADE,
+    requested_by INTEGER NOT NULL REFERENCES people(person_id),
+    decided_by INTEGER REFERENCES people(person_id),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
+    requested_at TEXT NOT NULL, decided_at TEXT, decided_actor TEXT
+);
+CREATE TABLE IF NOT EXISTS review_queue (
+    review_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider_name TEXT NOT NULL DEFAULT '', referred_provider TEXT NOT NULL DEFAULT '',
+    patient_name TEXT NOT NULL DEFAULT '', patient_mrn TEXT NOT NULL DEFAULT '',
+    document_date TEXT, summary TEXT NOT NULL DEFAULT '', document_type TEXT NOT NULL DEFAULT '',
+    failure_reason TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'open'
+);
+CREATE TABLE IF NOT EXISTS review_text (
+    review_id INTEGER NOT NULL REFERENCES review_queue(review_id) ON DELETE CASCADE,
+    part_number INTEGER NOT NULL, content TEXT NOT NULL, PRIMARY KEY(review_id, part_number)
+);
+"""
+
+
+def _dt(value: Any, field: str) -> str:
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).isoformat()
+    except ValueError as exc:
+        raise BadRequest(f"{field} must be an ISO-8601 date-time") from exc
+
+
+def _chunks(text: str) -> list[tuple[int, str]]:
+    return [(i, text[o:o + CHUNK]) for i, o in enumerate(range(0, len(text), CHUNK), 1)]
+
+
+class Visittray(SQLiteStore):
+    schema = SCHEMA
+
+    # -- people --------------------------------------------------------------------
+    @staticmethod
+    def _role_of(db: sqlite3.Connection, person_id: int) -> str | None:
+        row = db.execute("SELECT role FROM people WHERE person_id=?", (person_id,)).fetchone()
+        return None if row is None else row["role"]
+
+    def _require_role(self, db: sqlite3.Connection, person_id: int, role: str, field: str) -> None:
+        if self._role_of(db, person_id) not in {role, "both"}:
+            raise BadRequest(f"{field} must identify a {role}")
+
+    @staticmethod
+    def _person_data(data: dict[str, Any]) -> dict[str, Any]:
+        extra = set(data) - PERSON_FIELDS
+        if extra:
+            raise BadRequest("Unsupported person fields: " + ", ".join(sorted(extra)))
+        role = data.get("role", "patient")
+        if role not in ROLES:
+            raise BadRequest("role must be patient, provider, or both")
+        # E-7 fix: omitted optional text fields become '' (columns are NOT NULL DEFAULT '').
+        clean: dict[str, Any] = {f: parse_text(data.get(f), f, 120) for f in PERSON_TEXT_FIELDS}
+        if not clean["first_name"] or not clean["last_name"]:
+            raise BadRequest("first_name and last_name are required")
+        clean["role"] = role
+        birth = data.get("birth_date")
+        try:
+            clean["birth_date"] = date.fromisoformat(str(birth)).isoformat() if birth else None
+        except ValueError as exc:
+            raise BadRequest("birth_date must be YYYY-MM-DD") from exc
+        clean["medical_record_number"] = parse_text(data.get("medical_record_number"), "medical_record_number",
+                                                    64) or None
+        return clean
+
+    def create_person(self, data: dict[str, Any], actor: str) -> dict[str, Any]:
+        clean = self._person_data(data)
+        now = utc_now()
+        with self.connect() as db:
+            cur = db.execute(
+                "INSERT INTO people(role,first_name,middle_name,last_name,suffix,maiden_name,street,city,state,"
+                "postal_code,phone,sex,language,birth_date,medical_record_number,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (clean["role"], *(clean[f] for f in PERSON_TEXT_FIELDS), clean["birth_date"],
+                 clean["medical_record_number"], now, now))
+            self.audit(db, actor, "create_person", "person", cur.lastrowid)
+            return dict(db.execute("SELECT * FROM people WHERE person_id=?", (cur.lastrowid,)).fetchone())
+
+    def person(self, person_id: int, actor: str) -> dict[str, Any]:
+        with self.connect() as db:
+            row = db.execute("SELECT * FROM people WHERE person_id=?", (person_id,)).fetchone()
+            if row is None:
+                raise NotFound(f"No person found for id {person_id}")
+            self.audit(db, actor, "read_person", "person", person_id)
+            return dict(row)
+
+    def search_people(self, actor: str, role: str | None = None, first_name: str = "", last_name: str = "",
+                      mrn: str = "", limit: Any = 50) -> list[dict[str, Any]]:
+        limit = parse_int(limit, "limit", 1, 200)
+        if role not in (None, "", "patient", "provider"):
+            raise BadRequest("role filter must be patient or provider")
+        f, la, m = (parse_text(v, k, 100) for k, v in (("first_name", first_name), ("last_name", last_name),
+                                                        ("mrn", mrn)))
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT * FROM people WHERE (?='' OR role=? OR role='both') AND (?='' OR first_name LIKE ?) "
+                "AND (?='' OR last_name LIKE ?) AND (?='' OR medical_record_number LIKE ?) "
+                "ORDER BY last_name, first_name LIMIT ?",
+                (role or "", role or "", f, f"%{f}%", la, f"%{la}%", m, f"%{m}%", limit)).fetchall()
+            self.audit(db, actor, "search_people", "person", None, {"results": len(rows)})
+            return [dict(r) for r in rows]
+
+    def add_specialization(self, short_name: Any, description: Any, actor: str) -> dict[str, Any]:
+        short = parse_text(short_name, "short_name", 40, required=True)
+        with self.connect() as db:
+            cur = db.execute("INSERT INTO specializations(short_name,description) VALUES(?,?)",
+                             (short, parse_text(description, "description", 500)))
+            self.audit(db, actor, "add_specialization", "specialization", cur.lastrowid)
+            return dict(db.execute("SELECT * FROM specializations WHERE specialization_id=?",
+                                   (cur.lastrowid,)).fetchone())
+
+    def assign_specialization(self, provider_id: int, specialization_id: int, actor: str) -> dict[str, Any]:
+        with self.connect() as db:
+            self._require_role(db, provider_id, "provider", "provider_id")
+            if db.execute("SELECT 1 FROM specializations WHERE specialization_id=?",
+                          (specialization_id,)).fetchone() is None:
+                raise NotFound(f"Unknown specialization {specialization_id}")
+            db.execute("INSERT INTO provider_specializations VALUES(?,?)", (provider_id, specialization_id))
+            self.audit(db, actor, "assign_specialization", "person", provider_id,
+                       {"specialization_id": specialization_id})
+        return {"provider_id": provider_id, "specialization_id": specialization_id}
+
+    # -- appointments ----------------------------------------------------------------
+    def create_appointment(self, data: dict[str, Any], actor: str) -> dict[str, Any]:
+        appointment_id = parse_text(data.get("appointment_id"), "appointment_id", 64, required=True)
+        if not data.get("starts_at"):
+            raise BadRequest("starts_at is required")
+        starts = _dt(data["starts_at"], "starts_at")
+        patient_id = parse_int(data.get("patient_id"), "patient_id", 1)
+        provider_id = parse_int(data.get("provider_id"), "provider_id", 1)
+        with self.connect() as db:
+            self._require_role(db, patient_id, "patient", "patient_id")
+            self._require_role(db, provider_id, "provider", "provider_id")
+            db.execute("INSERT INTO appointments VALUES(?,?,?,?,?,?)",
+                       (appointment_id, patient_id, provider_id, starts,
+                        parse_text(data.get("remarks"), "remarks", 2000), utc_now()))
+            self.audit(db, actor, "create_appointment", "appointment", appointment_id)
+            return dict(db.execute("SELECT * FROM appointments WHERE appointment_id=?",
+                                   (appointment_id,)).fetchone())
+
+    def list_appointments(self, actor: str, patient_id: int | None = None,
+                          provider_id: int | None = None, limit: Any = 500) -> list[dict[str, Any]]:
+        limit = parse_int(limit, "limit", 1, 1000)
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT * FROM appointments WHERE (? IS NULL OR patient_id=?) AND (? IS NULL OR provider_id=?) "
+                "ORDER BY starts_at LIMIT ?", (patient_id, patient_id, provider_id, provider_id, limit)).fetchall()
+            self.audit(db, actor, "list_appointments", "appointment", None, {"results": len(rows)})
+            return [dict(r) for r in rows]
+
+    # -- documents -------------------------------------------------------------------
+    @staticmethod
+    def _document(db: sqlite3.Connection, document_id: int) -> dict[str, Any]:
+        row = db.execute("SELECT * FROM documents WHERE document_id=?", (document_id,)).fetchone()
+        if row is None:
+            raise NotFound(f"No document found for id {document_id}")
+        result = dict(row)
+        result["text"] = "".join(r[0] for r in db.execute(
+            "SELECT content FROM document_text WHERE document_id=? ORDER BY part_number", (document_id,)))
+        req = db.execute("SELECT * FROM provider_requests WHERE document_id=?", (document_id,)).fetchone()
+        result["request"] = dict(req) if req else None
+        return result
+
+    def create_document(self, data: dict[str, Any], actor: str) -> dict[str, Any]:
+        patient_id = parse_int(data.get("patient_id"), "patient_id", 1)
+        provider_id = parse_int(data.get("provider_id"), "provider_id", 1)
+        doc_type = parse_text(data.get("document_type"), "document_type", 64, required=True)
+        doc_date = _dt(data["created_at"], "created_at") if data.get("created_at") else utc_now()
+        text = parse_text(data.get("text"), "text", 200_000)
+        requested_by = data.get("requested_by")
+        with self.connect() as db:
+            self._require_role(db, patient_id, "patient", "patient_id")
+            self._require_role(db, provider_id, "provider", "provider_id")
+            if requested_by is not None:
+                requested_by = parse_int(requested_by, "requested_by", 1)
+                self._require_role(db, requested_by, "provider", "requested_by")
+            cur = db.execute(
+                "INSERT INTO documents(patient_id,provider_id,created_at,document_type,summary,referring_provider,"
+                "other_provider) VALUES(?,?,?,?,?,?,?)",
+                (patient_id, provider_id, doc_date, doc_type, parse_text(data.get("summary"), "summary", 2000),
+                 parse_text(data.get("referring_provider"), "referring_provider", 200),
+                 parse_text(data.get("other_provider"), "other_provider", 200)))
+            doc_id = cur.lastrowid
+            db.executemany("INSERT INTO document_text(document_id,part_number,content) VALUES(?,?,?)",
+                           ((doc_id, n, c) for n, c in _chunks(text)))
+            if requested_by is not None:
+                db.execute("INSERT INTO provider_requests(document_id,requested_by,requested_at) VALUES(?,?,?)",
+                           (doc_id, requested_by, utc_now()))
+            self.audit(db, actor, "create_document", "document", doc_id)
+            return self._document(db, doc_id)
+
+    def get_document(self, document_id: int, actor: str) -> dict[str, Any]:
+        with self.connect() as db:
+            doc = self._document(db, document_id)
+            self.audit(db, actor, "read_document", "document", document_id)
+            return doc
+
+    def list_documents(self, actor: str, patient_id: int | None = None, provider_id: int | None = None,
+                       limit: Any = 100) -> list[dict[str, Any]]:
+        limit = parse_int(limit, "limit", 1, 500)
+        with self.connect() as db:
+            ids = [r[0] for r in db.execute(
+                "SELECT document_id FROM documents WHERE (? IS NULL OR patient_id=?) AND (? IS NULL OR provider_id=?) "
+                "ORDER BY created_at DESC LIMIT ?", (patient_id, patient_id, provider_id, provider_id, limit))]
+            docs = [self._document(db, i) for i in ids]
+            self.audit(db, actor, "list_documents", "document", None, {"results": len(docs)})
+            return docs
+
+    def decide_request(self, document_id: int, decision: Any, decided_by: int, actor: str) -> dict[str, Any]:
+        if decision not in {"approved", "rejected"}:
+            raise BadRequest("decision must be approved or rejected")
+        with self.connect() as db:
+            self._require_role(db, decided_by, "provider", "decided_by")
+            cur = db.execute("UPDATE provider_requests SET status=?, decided_by=?, decided_at=?, decided_actor=? "
+                             "WHERE document_id=? AND status='pending'",
+                             (decision, decided_by, utc_now(), actor, document_id))
+            if cur.rowcount == 0:
+                raise NotFound("No pending provider request for this document")
+            self.audit(db, actor, "decide_request", "document", document_id, {"decision": decision})
+            return dict(db.execute("SELECT * FROM provider_requests WHERE document_id=?", (document_id,)).fetchone())
+
+    # -- review queue ----------------------------------------------------------------
+    @staticmethod
+    def _review(db: sqlite3.Connection, review_id: int) -> dict[str, Any]:
+        row = db.execute("SELECT * FROM review_queue WHERE review_id=?", (review_id,)).fetchone()
+        if row is None:
+            raise NotFound(f"No review found for id {review_id}")
+        result = dict(row)
+        result["text"] = "".join(r[0] for r in db.execute(
+            "SELECT content FROM review_text WHERE review_id=? ORDER BY part_number", (review_id,)))
+        return result
+
+    def add_review(self, data: dict[str, Any], actor: str) -> dict[str, Any]:
+        extra = set(data) - {*REVIEW_FIELDS, "document_date", "text"}
+        if extra:
+            raise BadRequest("Unsupported review fields: " + ", ".join(sorted(extra)))
+        values = {f: parse_text(data.get(f), f, 2000) for f in REVIEW_FIELDS}
+        doc_date = _dt(data["document_date"], "document_date") if data.get("document_date") else None
+        text = parse_text(data.get("text"), "text", 200_000)
+        with self.connect() as db:
+            cur = db.execute(
+                "INSERT INTO review_queue(provider_name,referred_provider,patient_name,patient_mrn,summary,"
+                "document_type,failure_reason,document_date) VALUES(?,?,?,?,?,?,?,?)",
+                (*(values[f] for f in REVIEW_FIELDS), doc_date))
+            rid = cur.lastrowid
+            db.executemany("INSERT INTO review_text(review_id,part_number,content) VALUES(?,?,?)",
+                           ((rid, n, c) for n, c in _chunks(text)))
+            self.audit(db, actor, "queue_review", "review", rid)
+            return self._review(db, rid)
+
+    def get_review(self, review_id: int, actor: str) -> dict[str, Any]:
+        with self.connect() as db:
+            review = self._review(db, review_id)
+            self.audit(db, actor, "read_review", "review", review_id)
+            return review
+
+    def list_reviews(self, actor: str, status: str = "open", limit: Any = 100) -> list[dict[str, Any]]:
+        if status not in {"open", "resolved"}:
+            raise BadRequest("status must be open or resolved")
+        limit = parse_int(limit, "limit", 1, 500)
+        with self.connect() as db:
+            ids = [r[0] for r in db.execute("SELECT review_id FROM review_queue WHERE status=? ORDER BY review_id "
+                                            "LIMIT ?", (status, limit))]
+            reviews = [self._review(db, i) for i in ids]
+            self.audit(db, actor, "list_reviews", "review", None, {"results": len(reviews)})
+            return reviews
+
+    def resolve_review(self, review_id: int, actor: str) -> dict[str, Any]:
+        with self.connect() as db:
+            cur = db.execute("UPDATE review_queue SET status='resolved' WHERE review_id=?", (review_id,))
+            if not cur.rowcount:
+                raise NotFound(f"No review found for id {review_id}")
+            self.audit(db, actor, "resolve_review", "review", review_id)
+            return self._review(db, review_id)

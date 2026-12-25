@@ -1,0 +1,30 @@
+THIRD-PARTY NOTICES for visittray
+Copyright 2026 Roy Woods
+
+This file lists third-party software that visittray depends on or was designed with reference to.
+Versions are those pinned in requirements/*-requirements.txt at the time of this commit. Each component is
+governed by its own license; nothing in this repository grants rights in those components.
+
+Runtime and development dependencies (installed from PyPI, not vendored):
+
+| Component | Version | License | Use |
+|---|---|---|---|
+| pytest (+ iniconfig, pluggy, packaging, pygments) | 9.2.0 | MIT / MIT / MIT / Apache-2.0 or BSD-2-Clause / BSD-2-Clause | tests (dev only) |
+| Ruff | 0.17.5 | MIT | lint (dev only) |
+| colorama, exceptiongroup, tomli, typing-extensions | see lock | BSD-3-Clause / MIT / MIT / PSF-2.0 | platform/version back-ports (dev, conditional) |
+
+CI-only tools (downloaded at CI time with SHA-256 verification, not redistributed):
+
+| Tool | Version | License |
+|---|---|---|
+| Gitleaks | 8.21.2 | MIT |
+| OSV-Scanner | 1.9.2 | Apache-2.0 |
+| Syft | 1.18.1 | Apache-2.0 |
+| Semgrep (CLI, via requirements/ci-tools-requirements.txt) | 1.184.0 | LGPL-2.1 (CLI); registry rules under their own terms |
+| GitHub Actions: actions/checkout, actions/setup-python, actions/upload-artifact | pinned by SHA | MIT |
+
+Legacy third-party products referenced for design only (no code, binaries or documentation
+from them is included in this repository):
+
+* The original Visittray (the original host-named archive; Sapphire/Web, Sybase, DynaBase) — not in any
+  evaluated ZIP; not included. Its source has not been reviewed.

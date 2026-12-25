@@ -1,0 +1,115 @@
+# Copyright 2026 Roy Woods. Actions pinned to full commit SHAs; scanners checksum-verified.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: tests + ruff (py${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install hashed dev lock
+        run: python -m pip install --require-hashes --no-deps -r requirements/dev-requirements.txt
+      - name: Ruff
+        run: ruff check .
+      - name: Pytest
+        run: python -m pytest
+
+  security:
+    name: gitleaks + semgrep + osv-scanner + sbom
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.12"
+      - name: Install scanners (SHA-256 verified)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz
+          echo "5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba  gitleaks.tgz" | sha256sum -c -
+          tar -xzf gitleaks.tgz -C bin gitleaks
+          curl -sSfL -o bin/osv-scanner https://github.com/google/osv-scanner/releases/download/v1.9.2/osv-scanner_linux_amd64
+          echo "d6af4b67fa5de658598bd2d445efb99e90d1734b3146962418719c4350ecb74b  bin/osv-scanner" | sha256sum -c -
+          chmod +x bin/osv-scanner
+          curl -sSfL -o syft.tgz https://github.com/anchore/syft/releases/download/v1.18.1/syft_1.18.1_linux_amd64.tar.gz
+          echo "066c251652221e4d44fcc4d115ce3df33a91769da38c830a8533199db2f65aab  syft.tgz" | sha256sum -c -
+          tar -xzf syft.tgz -C bin syft
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          python -m pip install --require-hashes -r "$GITHUB_WORKSPACE/requirements/ci-tools-requirements.txt"
+      - name: Gitleaks (full history)
+        run: gitleaks detect --source . --log-opts=--all --redact --no-banner
+      - name: Semgrep
+        run: semgrep scan --config p/python --config p/secrets --config p/security-audit  --metrics=off --error .
+      - name: OSV-Scanner
+        run: osv-scanner --config=osv-scanner.toml --lockfile=requirements.txt:requirements/dev-requirements.txt --lockfile=requirements.txt:requirements/ai-requirements.txt --lockfile=requirements.txt:requirements/ci-tools-requirements.txt
+      - name: SBOM (CycloneDX via Syft)
+        run: syft scan dir:. --exclude ./docs/scan-results --exclude ./.git -o cyclonedx-json=sbom.cdx.json
+      - uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: sbom-cyclonedx
+          path: sbom.cdx.json
+          retention-days: 30
+
+  rust:
+    name: rust fmt + clippy + test + parity + audit + deny
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-12-10
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt, clippy
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.12"
+      - name: cargo fmt
+        working-directory: rust
+        run: cargo fmt --all --check
+      - name: cargo clippy
+        working-directory: rust
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - name: cargo test
+        working-directory: rust
+        run: cargo test --locked --all-features
+      - name: parity --check
+        run: python rust/parity/check.py --check
+      - name: cargo audit + cargo deny
+        working-directory: rust
+        run: |
+          cargo install cargo-audit --locked --version 0.23.0
+          cargo install cargo-deny --locked --version 0.22.3
+          cargo audit
+          cargo deny check

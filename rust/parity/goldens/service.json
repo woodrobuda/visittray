@@ -1,0 +1,185 @@
+{
+  "appointment": {
+    "appointment_id": "APT-1",
+    "created_at": "<ts>",
+    "patient_id": 1,
+    "provider_id": 2,
+    "remarks": "synthetic",
+    "starts_at": "2026-12-01T09:00:00+00:00"
+  },
+  "appointments": [
+    {
+      "appointment_id": "APT-1",
+      "created_at": "<ts>",
+      "patient_id": 1,
+      "provider_id": 2,
+      "remarks": "synthetic",
+      "starts_at": "2026-12-01T09:00:00+00:00"
+    }
+  ],
+  "decision": {
+    "decided_actor": "parity",
+    "decided_at": "<ts>",
+    "decided_by": 2,
+    "document_id": 1,
+    "requested_at": "<ts>",
+    "requested_by": 2,
+    "status": "approved"
+  },
+  "document": {
+    "created_at": "<ts>",
+    "document_id": 1,
+    "document_type": "visit-summary",
+    "other_provider": "",
+    "patient_id": 1,
+    "provider_id": 2,
+    "referring_provider": "",
+    "request": {
+      "decided_actor": null,
+      "decided_at": "<ts>",
+      "decided_by": null,
+      "document_id": 1,
+      "requested_at": "<ts>",
+      "requested_by": 2,
+      "status": "pending"
+    },
+    "summary": "Follow-up visit",
+    "text": "synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic"
+  },
+  "documents": [
+    {
+      "created_at": "<ts>",
+      "document_id": 1,
+      "document_type": "visit-summary",
+      "other_provider": "",
+      "patient_id": 1,
+      "provider_id": 2,
+      "referring_provider": "",
+      "request": {
+        "decided_actor": "parity",
+        "decided_at": "<ts>",
+        "decided_by": 2,
+        "document_id": 1,
+        "requested_at": "<ts>",
+        "requested_by": 2,
+        "status": "approved"
+      },
+      "summary": "Follow-up visit",
+      "text": "synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic"
+    }
+  ],
+  "errors": {
+    "already_decided": "No pending provider request for this document",
+    "bad_role_filter": "role filter must be patient or provider",
+    "missing_last_name": "first_name and last_name are required",
+    "unknown_person": "No person found for id 999"
+  },
+  "patient": {
+    "birth_date": null,
+    "city": "",
+    "created_at": "<ts>",
+    "first_name": "Sample",
+    "language": "",
+    "last_name": "Patient",
+    "maiden_name": "",
+    "medical_record_number": "MRN-001",
+    "middle_name": "",
+    "person_id": 1,
+    "phone": "",
+    "postal_code": "",
+    "role": "patient",
+    "sex": "",
+    "state": "",
+    "street": "",
+    "suffix": "",
+    "updated_at": "<ts>"
+  },
+  "provider": {
+    "birth_date": null,
+    "city": "",
+    "created_at": "<ts>",
+    "first_name": "Sample",
+    "language": "",
+    "last_name": "Provider",
+    "maiden_name": "",
+    "medical_record_number": null,
+    "middle_name": "",
+    "person_id": 2,
+    "phone": "",
+    "postal_code": "",
+    "role": "provider",
+    "sex": "",
+    "state": "",
+    "street": "",
+    "suffix": "",
+    "updated_at": "<ts>"
+  },
+  "resolved": {
+    "document_date": null,
+    "document_type": "",
+    "failure_reason": "MRN not found",
+    "patient_mrn": "",
+    "patient_name": "Synthetic Person",
+    "provider_name": "",
+    "referred_provider": "",
+    "review_id": 1,
+    "status": "resolved",
+    "summary": "unlinked",
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  "review": {
+    "document_date": null,
+    "document_type": "",
+    "failure_reason": "MRN not found",
+    "patient_mrn": "",
+    "patient_name": "Synthetic Person",
+    "provider_name": "",
+    "referred_provider": "",
+    "review_id": 1,
+    "status": "open",
+    "summary": "unlinked",
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  "reviews_resolved": [
+    {
+      "document_date": null,
+      "document_type": "",
+      "failure_reason": "MRN not found",
+      "patient_mrn": "",
+      "patient_name": "Synthetic Person",
+      "provider_name": "",
+      "referred_provider": "",
+      "review_id": 1,
+      "status": "resolved",
+      "summary": "unlinked",
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+  ],
+  "search_patients": [
+    {
+      "birth_date": null,
+      "city": "",
+      "created_at": "<ts>",
+      "first_name": "Sample",
+      "language": "",
+      "last_name": "Patient",
+      "maiden_name": "",
+      "medical_record_number": "MRN-001",
+      "middle_name": "",
+      "person_id": 1,
+      "phone": "",
+      "postal_code": "",
+      "role": "patient",
+      "sex": "",
+      "state": "",
+      "street": "",
+      "suffix": "",
+      "updated_at": "<ts>"
+    }
+  ],
+  "specialization": {
+    "description": "Cardiology",
+    "short_name": "CARD",
+    "specialization_id": 1
+  }
+}

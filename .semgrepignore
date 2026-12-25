@@ -1,0 +1,6 @@
+.git/
+.venv/
+docs/scan-results/
+.pytest_cache/
+.ruff_cache/
+rust/target/

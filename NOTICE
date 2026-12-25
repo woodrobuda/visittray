@@ -1,0 +1,15 @@
+Visittray — patient/provider directory, appointments, and document review service
+Copyright 2026 Roy Woods
+
+This product is licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License. You may obtain
+a copy of the License at http://www.apache.org/licenses/LICENSE-2.0.
+
+Non-clinical / research use notice:
+This software is provided for research, educational, and non-clinical evaluation
+only. It is not a medical device and must not be used for clinical care or to
+store, process, or transmit real patient or protected health information (PHI).
+Use synthetic data only.
+
+Provenance notes are recorded in docs/PROVENANCE.md. Third-party components are
+listed in THIRD_PARTY_NOTICES.
