@@ -4,7 +4,7 @@ Copyright 2026 Roy Woods. Research and non-clinical use only. Synthetic data onl
 
 > All names, record numbers, messages and other values in this manual and its screenshots are synthetic examples generated for demonstration. They do not describe real people.
 
-This manual covers the web console first, then (appendix) the API and command-line reference.
+This manual covers the web console first, then the patient mobile app, then (appendix) the API and command-line reference.
 The same workflows are available from the Rust port (`rust/`); the Python commands below remain valid.
 
 ## Contents
@@ -17,7 +17,8 @@ The same workflows are available from the Rust port (`rust/`); the Python comman
 6. Security and privacy
 7. AI kill switch
 8. Glossary
-9. Appendix: API, command line and administration reference
+9. Patient mobile app
+10. Appendix: API, command line and administration reference
 
 ## 1. Getting started and sign-in
 
@@ -237,7 +238,65 @@ export REPO_AI_ENABLED=1
 | Directory | Patients and providers known to the system |
 | Resolve | Mark a review item done after filing or discarding the document |
 
-## 9. Appendix: API, command line and administration reference
+## 9. Patient mobile app
+
+The Visittray Flutter app (`mobile/`) is for patients on iOS and Android. It is research software,
+not a medical device, and is for synthetic data only. Screens show a standing disclaimer.
+The illustrated mobile manual is [MOBILE_USER_MANUAL.md](../mobile/docs/MOBILE_USER_MANUAL.md)
+and [MOBILE_USER_MANUAL.docx](../mobile/docs/MOBILE_USER_MANUAL.docx).
+
+### Patient (mobile)
+
+**Can see**
+
+- Upcoming visits and instructions for the configured synthetic patient id
+- Chronological clinic messages stored as documents
+- Check-in tasks and the offline sync queue
+
+**Can do**
+
+- Open the synthetic demo without a server
+- Sign in with an operator-issued bearer token (kept in the device Keychain or Keystore)
+- Check in for a visit and send a message, including while offline
+- Resolve a sync conflict by keeping the local item or the clinic copy
+- Set a PIN, unlock with biometrics, and lock the app
+
+**Denied**
+
+- Staff directory search, review-queue filing, and the audit trail
+- Changing clinic records except by posting a message or check-in document when the token has `write`
+- AI actions that send messages or complete tasks
+
+### Check-in
+
+1. Open **Visits**. Each upcoming appointment shows the time and remarks from `GET /appointments`.
+2. Choose **Check in**. The app queues a `patient-check-in` document with a client request id.
+3. If the phone is offline, the item stays **queued** and retries later. Nothing is dropped.
+
+### Offline messaging
+
+1. Open **Messages** and write a note. Send works offline: the message appears immediately with delivery state `queued`.
+2. When the network returns, the app posts `POST /documents` with `document_type` `patient-message`.
+3. Retries reuse the same client id so a duplicate clinic copy is not created.
+
+### Conflict resolution
+
+If the clinic record changed while a check-in was offline, the queue marks the item **conflict**.
+Choose **Keep mine** to retry against the new clinic copy, or **Keep clinic** to accept the server state.
+The app never silently discards or duplicates the item.
+
+### Biometric lock
+
+On first launch, set a 4–12 digit PIN. Optional Face ID / fingerprint unlock is available when the device supports it.
+The app locks when backgrounded and after five idle minutes (configurable in code). Tokens never appear on the lock screen.
+
+### Optional read-only AI
+
+AI is off by default. Turn on **Enable optional read-only AI helper** only when the operator has started the AI web service
+with `REPO_AI_ENABLED=1` and without `REPO_AI_DISABLED=1`. If the backend kill switch is off, the helper stays hidden.
+A summary is requested only after you tap **Request advisory visit summary**. AI cannot send messages or complete check-in.
+
+## 10. Appendix: API, command line and administration reference
 
 This appendix is the reference manual for the service behind the web UI.
 

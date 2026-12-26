@@ -1,0 +1,80 @@
+{
+  "disclaimer": "Synthetic demonstration data only. Not real people or PHI.",
+  "patient": {
+    "person_id": 1,
+    "role": "patient",
+    "first_name": "Sample",
+    "last_name": "Patient",
+    "medical_record_number": "MRN-001",
+    "birth_date": "1990-01-15",
+    "phone": "",
+    "language": "en"
+  },
+  "provider": {
+    "person_id": 2,
+    "role": "provider",
+    "first_name": "Sample",
+    "last_name": "Provider",
+    "medical_record_number": null
+  },
+  "appointments": [
+    {
+      "appointment_id": "APT-DEMO-000",
+      "patient_id": 1,
+      "provider_id": 2,
+      "starts_at": "2026-12-10T11:00:00+00:00",
+      "remarks": "Completed synthetic intake visit.",
+      "created_at": "2026-12-01T12:00:00+00:00"
+    },
+    {
+      "appointment_id": "APT-DEMO-001",
+      "patient_id": 1,
+      "provider_id": 2,
+      "starts_at": "2026-12-28T09:00:00+00:00",
+      "remarks": "Arrive 15 minutes early. Bring a photo ID. Synthetic visit only.",
+      "created_at": "2026-12-20T12:00:00+00:00"
+    },
+    {
+      "appointment_id": "APT-DEMO-002",
+      "patient_id": 1,
+      "provider_id": 2,
+      "starts_at": "2027-01-12T14:30:00+00:00",
+      "remarks": "Follow-up. Fasting not required. Synthetic visit only.",
+      "created_at": "2026-12-20T12:05:00+00:00"
+    }
+  ],
+  "documents": [
+    {
+      "document_id": 1,
+      "patient_id": 1,
+      "provider_id": 2,
+      "created_at": "2026-12-21T10:00:00+00:00",
+      "document_type": "patient-message",
+      "summary": "Clinic reminder [vt:demo-msg-001]",
+      "referring_provider": "",
+      "other_provider": "",
+      "text": "Please confirm you can attend the 28 December visit. This is a synthetic message.",
+      "request": null
+    },
+    {
+      "document_id": 2,
+      "patient_id": 1,
+      "provider_id": 2,
+      "created_at": "2026-12-22T08:30:00+00:00",
+      "document_type": "visit-summary",
+      "summary": "Pre-visit instructions",
+      "referring_provider": "",
+      "other_provider": "",
+      "text": "Complete check-in tasks before arrival. Research demonstration only.",
+      "request": {
+        "document_id": 2,
+        "requested_by": 2,
+        "decided_by": null,
+        "status": "pending",
+        "requested_at": "2026-12-22T08:30:00+00:00",
+        "decided_at": null,
+        "decided_actor": null
+      }
+    }
+  ]
+}

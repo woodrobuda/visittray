@@ -83,6 +83,22 @@ python parity/check.py --check
 
 Parity report: [docs/PARITY_REPORT.md](docs/PARITY_REPORT.md). Security scans: [docs/SECURITY_SCAN.md](docs/SECURITY_SCAN.md).
 
+## Mobile patient app
+
+A Flutter iOS/Android patient app lives in [`mobile/`](mobile/). It maps visits, messages, and
+check-in onto the live JSON API, stores tokens in the device Keychain/Keystore, encrypts the
+offline cache with SQLCipher, and keeps AI assistance off unless the operator enables it.
+Research and non-clinical use only; synthetic data only.
+
+```bash
+cd mobile && flutter pub get && flutter test
+```
+
+See [mobile/ARCHITECTURE.md](mobile/ARCHITECTURE.md), [mobile/THREAT_MODEL.md](mobile/THREAT_MODEL.md),
+[mobile/DEPLOYMENT_GUIDE.md](mobile/DEPLOYMENT_GUIDE.md),
+[mobile/docs/MOBILE_USER_MANUAL.md](mobile/docs/MOBILE_USER_MANUAL.md),
+and [mobile/docs/MOBILE_USER_MANUAL.docx](mobile/docs/MOBILE_USER_MANUAL.docx).
+
 ## AI access (read-only, advisory)
 
 An MCP server and a web chat can answer questions about this data without changing it:
