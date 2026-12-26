@@ -2,6 +2,14 @@
 
 Copyright 2026 Roy Woods. Licensed under the Apache License, Version 2.0.
 
+## Unreleased
+
+### Added
+- Patient-facing Flutter iOS/Android app in `mobile/` with Keychain/Keystore token storage,
+  SQLCipher offline cache and outbox, PIN/biometric lock, TLS policy, and optional read-only AI
+  helper that respects the backend kill switch. Research and non-clinical use only; synthetic
+  data only.
+
 ## 0.2.0 — 2026-12-25 (Initial public Apache-2.0 release)
 
 ### Added
