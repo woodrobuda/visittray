@@ -30,3 +30,11 @@ flutter:
   uses-material-design: true
   assets:
     - assets/fixtures/synthetic_demo.json
+  fonts:
+    - family: Roboto
+      fonts:
+        - asset: fonts/Roboto-Regular.ttf
+        - asset: fonts/Roboto-Medium.ttf
+          weight: 500
+        - asset: fonts/Roboto-Bold.ttf
+          weight: 700

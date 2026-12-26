@@ -242,6 +242,8 @@ export REPO_AI_ENABLED=1
 
 The Visittray Flutter app (`mobile/`) is for patients on iOS and Android. It is research software,
 not a medical device, and is for synthetic data only. Screens show a standing disclaimer.
+The illustrated mobile manual is [MOBILE_USER_MANUAL.md](../mobile/docs/MOBILE_USER_MANUAL.md)
+and [MOBILE_USER_MANUAL.docx](../mobile/docs/MOBILE_USER_MANUAL.docx).
 
 ### Patient (mobile)
 

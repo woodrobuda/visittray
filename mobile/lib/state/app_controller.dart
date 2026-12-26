@@ -48,8 +48,15 @@ class AppController extends ChangeNotifier {
   late final SyncEngine sync;
 
   bool signedIn = false;
+  bool serverSetupComplete = false;
   bool busy = false;
+  bool lockOnBackground = true;
   String? banner;
+  Appointment? openVisit;
+  ClinicalDocument? openMessage;
+  bool composingMessage = false;
+  bool checkingIn = false;
+  bool showingAi = false;
   String? token;
   int? patientId;
   int? providerId;
@@ -83,6 +90,7 @@ class AppController extends ChangeNotifier {
     if (config.demoMode && !signedIn) {
       await startDemo();
     } else if (signedIn) {
+      serverSetupComplete = true;
       await refresh();
     }
     notifyListeners();
@@ -106,9 +114,39 @@ class AppController extends ChangeNotifier {
     await store.saveAppointments(appointments);
     await store.saveDocuments(documents);
     signedIn = true;
+    serverSetupComplete = true;
     config = config.copyWith(demoMode: true);
     banner = 'Synthetic demo is active. No live clinic connection.';
     logger.info('demo_started');
+    notifyListeners();
+  }
+
+  void completeServerSetup({
+    required String serverUrl,
+    required String tlsPins,
+    String? aiUrl,
+  }) {
+    try {
+      final uri = InputValidation.serverUrl(serverUrl, allowCleartext: config.allowCleartext);
+      final pins = tlsPins
+          .split(RegExp(r'[\s,]+'))
+          .map((String s) => s.trim())
+          .where((String s) => s.isNotEmpty)
+          .toList();
+      config = config.copyWith(
+        apiBase: uri,
+        tlsPins: pins,
+        demoMode: false,
+        aiBase: aiUrl == null || aiUrl.trim().isEmpty
+            ? null
+            : InputValidation.serverUrl(aiUrl, allowCleartext: config.allowCleartext),
+        clearAiBase: aiUrl == null || aiUrl.trim().isEmpty,
+      );
+      serverSetupComplete = true;
+      banner = null;
+    } on ValidationException catch (err) {
+      banner = err.message;
+    }
     notifyListeners();
   }
 
@@ -158,6 +196,12 @@ class AppController extends ChangeNotifier {
     await vault.delete(VaultKeys.token);
     token = null;
     signedIn = false;
+    serverSetupComplete = false;
+    openVisit = null;
+    openMessage = null;
+    composingMessage = false;
+    checkingIn = false;
+    showingAi = false;
     aiSummary = null;
     logger.info('signed_out');
     notifyListeners();
@@ -358,5 +402,72 @@ class AppController extends ChangeNotifier {
   void lockNow() {
     lock.lock();
     notifyListeners();
+  }
+
+  void setIdleTimeout(Duration timeout) {
+    config = config.copyWith(idleTimeout: timeout);
+    lock.idleTimeout = timeout;
+    notifyListeners();
+  }
+
+  void openVisitDetail(Appointment appointment) {
+    openVisit = appointment;
+    checkingIn = false;
+    notifyListeners();
+  }
+
+  void closeVisitDetail() {
+    openVisit = null;
+    checkingIn = false;
+    notifyListeners();
+  }
+
+  void beginCheckIn(Appointment appointment) {
+    openVisit = appointment;
+    checkingIn = true;
+    notifyListeners();
+  }
+
+  void openConversation(ClinicalDocument document) {
+    openMessage = document;
+    composingMessage = false;
+    notifyListeners();
+  }
+
+  void closeConversation() {
+    openMessage = null;
+    composingMessage = false;
+    notifyListeners();
+  }
+
+  void beginCompose() {
+    composingMessage = true;
+    notifyListeners();
+  }
+
+  void openAiScreen() {
+    showingAi = true;
+    notifyListeners();
+  }
+
+  void closeAiScreen() {
+    showingAi = false;
+    notifyListeners();
+  }
+
+  List<Appointment> get upcomingVisits {
+    final now = DateTime.now().toUtc();
+    return appointments.where((Appointment a) {
+      final starts = DateTime.tryParse(a.startsAt)?.toUtc();
+      return starts == null || !starts.isBefore(now);
+    }).toList();
+  }
+
+  List<Appointment> get pastVisits {
+    final now = DateTime.now().toUtc();
+    return appointments.where((Appointment a) {
+      final starts = DateTime.tryParse(a.startsAt)?.toUtc();
+      return starts != null && starts.isBefore(now);
+    }).toList();
   }
 }

@@ -54,15 +54,21 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Upcoming visits'), findsOneWidget);
-    expect(find.text('APT-DEMO-001'), findsNothing);
+    expect(find.text('APT-DEMO-001'), findsOneWidget);
     expect(find.text('Arrive early'), findsOneWidget);
 
-    await tester.tap(find.text('Check in'));
+    await tester.tap(find.text('Check in').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('I confirm this synthetic check-in'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Submit check-in'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Messages'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Please confirm'), findsOneWidget);
+    await tester.tap(find.text('New message'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, 'I will attend');
     await tester.tap(find.text('Send'));
     await tester.pumpAndSettle();
@@ -75,6 +81,8 @@ void main() {
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
     expect(find.text('Enable optional read-only AI helper'), findsOneWidget);
+    await tester.drag(find.text('Settings and security'), const Offset(0, -400));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Lock now'));
     await tester.pumpAndSettle();
     expect(find.text('Visittray locked'), findsOneWidget);

@@ -95,7 +95,9 @@ cd mobile && flutter pub get && flutter test
 ```
 
 See [mobile/ARCHITECTURE.md](mobile/ARCHITECTURE.md), [mobile/THREAT_MODEL.md](mobile/THREAT_MODEL.md),
-and [mobile/DEPLOYMENT_GUIDE.md](mobile/DEPLOYMENT_GUIDE.md).
+[mobile/DEPLOYMENT_GUIDE.md](mobile/DEPLOYMENT_GUIDE.md),
+[mobile/docs/MOBILE_USER_MANUAL.md](mobile/docs/MOBILE_USER_MANUAL.md),
+and [mobile/docs/MOBILE_USER_MANUAL.docx](mobile/docs/MOBILE_USER_MANUAL.docx).
 
 ## AI access (read-only, advisory)
 

@@ -26,6 +26,7 @@ class VisittrayTheme {
     );
     return ThemeData(
       useMaterial3: true,
+      fontFamily: 'Roboto',
       colorScheme: scheme,
       scaffoldBackgroundColor: paper,
       appBarTheme: const AppBarTheme(

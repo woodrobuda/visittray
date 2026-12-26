@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/models.dart';
 import '../data/outbox.dart';
 import '../state/app_controller.dart';
+import 'detail_screens.dart';
 import 'disclaimer_banner.dart';
 
 class HomeShell extends StatefulWidget {
@@ -20,22 +21,39 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
+    final c = widget.controller;
+    if (c.showingAi) {
+      return AiAdvisoryPage(controller: c);
+    }
+    if (c.checkingIn && c.openVisit != null) {
+      return CheckInPage(controller: c, appointment: c.openVisit!);
+    }
+    if (c.openVisit != null) {
+      return VisitDetailPage(controller: c, appointment: c.openVisit!);
+    }
+    if (c.composingMessage) {
+      return ComposerPage(controller: c);
+    }
+    if (c.openMessage != null) {
+      return ConversationPage(controller: c, document: c.openMessage!);
+    }
+
     final pages = <Widget>[
-      VisitsPage(controller: widget.controller),
-      MessagesPage(controller: widget.controller),
-      TasksPage(controller: widget.controller),
-      SettingsPage(controller: widget.controller),
+      VisitsPage(controller: c),
+      MessagesPage(controller: c),
+      TasksPage(controller: c),
+      SettingsPage(controller: c),
     ];
     return Scaffold(
       body: SafeArea(
         child: Column(
           children: <Widget>[
             const DisclaimerBanner(),
-            if (widget.controller.banner != null)
+            if (c.banner != null)
               MaterialBanner(
-                content: Text(widget.controller.banner!),
+                content: Text(c.banner!),
                 actions: <Widget>[
-                  TextButton(onPressed: widget.controller.refresh, child: const Text('Retry')),
+                  TextButton(onPressed: c.refresh, child: const Text('Retry')),
                 ],
               ),
             Expanded(child: pages[_index]),
@@ -60,8 +78,43 @@ class VisitsPage extends StatelessWidget {
   const VisitsPage({super.key, required this.controller});
   final AppController controller;
 
+  Widget _card(BuildContext context, Appointment a) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(a.appointmentId, style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 4),
+            Text(a.startsAt),
+            const SizedBox(height: 8),
+            Text(a.remarks.isEmpty ? 'No instructions listed.' : a.remarks),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                OutlinedButton(
+                  onPressed: () => controller.openVisitDetail(a),
+                  child: const Text('View visit'),
+                ),
+                FilledButton(
+                  onPressed: () => controller.beginCheckIn(a),
+                  child: const Text('Check in'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final upcoming = controller.upcomingVisits;
+    final past = controller.pastVisits;
     return RefreshIndicator(
       onRefresh: controller.refresh,
       child: ListView(
@@ -71,50 +124,25 @@ class VisitsPage extends StatelessWidget {
           const SizedBox(height: 8),
           Text(controller.patient?.displayName ?? 'Patient'),
           const SizedBox(height: 12),
-          if (controller.appointments.isEmpty) const Text('No upcoming visits.'),
-          ...controller.appointments.map((Appointment a) {
-            return Card(
-              child: ListTile(
-                contentPadding: const EdgeInsets.all(16),
-                title: Text(a.startsAt),
-                subtitle: Text(a.remarks.isEmpty ? 'No instructions listed.' : a.remarks),
-                trailing: Semantics(
-                  button: true,
-                  label: 'Check in for visit ${a.appointmentId}',
-                  child: FilledButton(
-                    onPressed: () => controller.submitCheckIn(appointmentId: a.appointmentId, notes: 'Ready for visit'),
-                    child: const Text('Check in'),
-                  ),
-                ),
-              ),
-            );
-          }),
+          if (upcoming.isEmpty) const Text('No upcoming visits.'),
+          ...upcoming.map((Appointment a) => _card(context, a)),
+          const SizedBox(height: 16),
+          Text('Past visits', style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 8),
+          if (past.isEmpty) const Text('No past visits.'),
+          ...past.map((Appointment a) => _card(context, a)),
         ],
       ),
     );
   }
 }
 
-class MessagesPage extends StatefulWidget {
+class MessagesPage extends StatelessWidget {
   const MessagesPage({super.key, required this.controller});
   final AppController controller;
 
   @override
-  State<MessagesPage> createState() => _MessagesPageState();
-}
-
-class _MessagesPageState extends State<MessagesPage> {
-  final TextEditingController _composer = TextEditingController();
-
-  @override
-  void dispose() {
-    _composer.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final c = widget.controller;
     return Column(
       children: <Widget>[
         Expanded(
@@ -123,14 +151,15 @@ class _MessagesPageState extends State<MessagesPage> {
             children: <Widget>[
               Text('Messages', style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 8),
-              ...c.messages.map((ClinicalDocument d) {
-                final pending = c.outbox.where((OutboxItem o) => d.summary.contains(o.id)).toList();
+              ...controller.messages.map((ClinicalDocument d) {
+                final pending = controller.outbox.where((OutboxItem o) => d.summary.contains(o.id)).toList();
                 final state = pending.isEmpty ? 'synced' : pending.first.state.name;
                 return Card(
                   child: ListTile(
                     title: Text(d.summary.replaceAll(RegExp(r'\s*\[vt:[^\]]+\]'), '')),
                     subtitle: Text('${d.text}\nDelivery: $state'),
                     isThreeLine: true,
+                    onTap: () => controller.openConversation(d),
                   ),
                 );
               }),
@@ -139,26 +168,9 @@ class _MessagesPageState extends State<MessagesPage> {
         ),
         Padding(
           padding: const EdgeInsets.all(12),
-          child: Row(
-            children: <Widget>[
-              Expanded(
-                child: TextField(
-                  controller: _composer,
-                  minLines: 1,
-                  maxLines: 4,
-                  decoration: const InputDecoration(labelText: 'Write a message'),
-                ),
-              ),
-              const SizedBox(width: 8),
-              FilledButton(
-                onPressed: () async {
-                  final text = _composer.text;
-                  _composer.clear();
-                  await c.sendMessage(text);
-                },
-                child: const Text('Send'),
-              ),
-            ],
+          child: FilledButton(
+            onPressed: controller.beginCompose,
+            child: const Text('New message'),
           ),
         ),
       ],
@@ -195,24 +207,33 @@ class TasksPage extends StatelessWidget {
         }),
         const Divider(),
         Text('Sync queue', style: Theme.of(context).textTheme.titleMedium),
+        if (controller.outbox.isEmpty) const Text('No queued items.'),
         ...controller.outbox.map((OutboxItem item) {
-          return ListTile(
-            title: Text('${item.kind.name} · ${item.state.name}'),
-            subtitle: Text(item.lastError ?? item.id),
-            trailing: item.state == SyncState.conflict
-                ? Wrap(
-                    children: <Widget>[
-                      TextButton(
-                        onPressed: () => controller.resolveConflict(item, keepLocal: true),
-                        child: const Text('Keep mine'),
-                      ),
-                      TextButton(
-                        onPressed: () => controller.resolveConflict(item, keepLocal: false),
-                        child: const Text('Keep clinic'),
-                      ),
-                    ],
-                  )
-                : null,
+          return Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Text('${item.kind.name} · ${item.state.name}'),
+                  Text(item.lastError ?? item.id),
+                  if (item.state == SyncState.conflict)
+                    Wrap(
+                      spacing: 8,
+                      children: <Widget>[
+                        FilledButton(
+                          onPressed: () => controller.resolveConflict(item, keepLocal: true),
+                          child: const Text('Keep mine'),
+                        ),
+                        OutlinedButton(
+                          onPressed: () => controller.resolveConflict(item, keepLocal: false),
+                          child: const Text('Keep clinic'),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
           );
         }),
       ],
@@ -246,6 +267,7 @@ class _SettingsPageState extends State<SettingsPage> {
         Text('Settings and security', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 8),
         Text('Server: ${c.config.demoMode ? 'synthetic demo' : c.config.apiBase}'),
+        Text('TLS pins: ${c.config.tlsPins.isEmpty ? 'none configured' : c.config.tlsPins.join(', ')}'),
         const SizedBox(height: 12),
         TextField(
           controller: _pin,
@@ -261,6 +283,24 @@ class _SettingsPageState extends State<SettingsPage> {
           },
           child: const Text('Save PIN lock'),
         ),
+        const SizedBox(height: 8),
+        Text('Idle timeout: ${c.config.idleTimeout.inMinutes} minutes'),
+        Wrap(
+          spacing: 8,
+          children: <Widget>[
+            OutlinedButton(onPressed: () => c.setIdleTimeout(const Duration(minutes: 2)), child: const Text('2 min')),
+            OutlinedButton(onPressed: () => c.setIdleTimeout(const Duration(minutes: 5)), child: const Text('5 min')),
+            OutlinedButton(onPressed: () => c.setIdleTimeout(const Duration(minutes: 15)), child: const Text('15 min')),
+          ],
+        ),
+        SwitchListTile(
+          title: const Text('Lock when the app goes to the background'),
+          value: c.lockOnBackground,
+          onChanged: (bool v) {
+            c.lockOnBackground = v;
+            c.touch();
+          },
+        ),
         SwitchListTile(
           title: const Text('Enable optional read-only AI helper'),
           subtitle: const Text('Off by default. Hidden when the clinic AI switch is off.'),
@@ -270,18 +310,13 @@ class _SettingsPageState extends State<SettingsPage> {
             c.refresh();
           },
         ),
-        if (c.config.aiOptIn && c.aiBackendAvailable)
-          FilledButton(
-            onPressed: () => c.requestAiSummary(humanApproved: true),
-            child: const Text('Request advisory visit summary'),
-          ),
-        if (c.aiSummary != null) Text(c.aiSummary!),
+        OutlinedButton(onPressed: c.openAiScreen, child: const Text('Open visit summary helper')),
         const SizedBox(height: 12),
         OutlinedButton(onPressed: c.retryFailed, child: const Text('Retry failed sync items')),
         OutlinedButton(onPressed: c.lockNow, child: const Text('Lock now')),
         OutlinedButton(onPressed: c.signOut, child: const Text('Sign out')),
         const SizedBox(height: 16),
-        const Text('Idle lock: 5 minutes by default. Backgrounding locks the app immediately.'),
+        const Text('Non-clinical / research use only. Synthetic data only. Screenshots and backups are blocked on device.'),
       ],
     );
   }

@@ -9,6 +9,7 @@ Patient-facing Flutter app for iOS and Android. It talks to the live visittray J
 * Architecture and API mapping: [ARCHITECTURE.md](ARCHITECTURE.md)
 * Threat model: [THREAT_MODEL.md](THREAT_MODEL.md)
 * Build and signing: [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md)
+* Illustrated user manual: [docs/MOBILE_USER_MANUAL.md](docs/MOBILE_USER_MANUAL.md) and [docs/MOBILE_USER_MANUAL.docx](docs/MOBILE_USER_MANUAL.docx)
 
 ```bash
 cd mobile

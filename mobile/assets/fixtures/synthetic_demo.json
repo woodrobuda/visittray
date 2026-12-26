@@ -19,6 +19,14 @@
   },
   "appointments": [
     {
+      "appointment_id": "APT-DEMO-000",
+      "patient_id": 1,
+      "provider_id": 2,
+      "starts_at": "2026-12-10T11:00:00+00:00",
+      "remarks": "Completed synthetic intake visit.",
+      "created_at": "2026-12-01T12:00:00+00:00"
+    },
+    {
       "appointment_id": "APT-DEMO-001",
       "patient_id": 1,
       "provider_id": 2,
