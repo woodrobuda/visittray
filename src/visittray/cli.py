@@ -21,16 +21,24 @@ def build_parser() -> argparse.ArgumentParser:
     add_common_arguments(sub, 8082)
     ui_parser = sub.add_parser("ui", help="run the web UI (loopback by default; see docs/WEB_UI.md)")
     add_ui_arguments(ui_parser, DEFAULT_UI_PORT)
+    enroll = sub.add_parser("create-enrollment", help="create a single-use patient enrollment code")
+    enroll.add_argument("--person-id", type=int, required=True)
+    enroll.add_argument("--ttl-hours", type=int, default=24)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        service = Visittray(args.database)
         if args.command == "ui":
-            serve_ui(create_ui(Visittray(args.database)), args, "Visittray")
+            serve_ui(create_ui(service), args, "Visittray")
             return 0
-        run_common(args, Visittray(args.database), Handler, "Visittray")
+        if args.command == "create-enrollment":
+            import json
+            print(json.dumps(service.create_enrollment(args.person_id, "cli", args.ttl_hours), indent=2))
+            return 0
+        run_common(args, service, Handler, "Visittray")
     except (BadRequest, LookupError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

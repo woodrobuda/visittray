@@ -65,6 +65,14 @@ fn python_isoformat_aware(dt: OffsetDateTime) -> String {
     }
 }
 
+pub fn add_seconds(iso: &str, seconds: i64) -> String {
+    let raw = iso.replace('Z', "+00:00");
+    if let Ok(dt) = OffsetDateTime::parse(&raw, &Iso8601::DEFAULT) {
+        return python_isoformat_aware(dt + time::Duration::seconds(seconds));
+    }
+    iso.to_string()
+}
+
 pub fn parse_date(value: &str) -> Result<String> {
     Date::parse(value, &format_description!("[year]-[month]-[day]"))
         .map(|d| format!("{:04}-{:02}-{:02}", d.year(), d.month() as u8, d.day()))

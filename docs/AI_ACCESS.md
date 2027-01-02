@@ -5,7 +5,7 @@ Copyright 2026 Roy Woods
 visittray has a **read-only, advisory** AI access layer: an MCP server (for agents such as Claude Desktop,
 Cursor or any MCP client) and a small web chat UI. Both use the same tool layer. They can **look things up and
 explain them, never change them**. When a change would help, the assistant returns a *proposal* that a human has to
-review and apply through the normal visittray workflow. This layer was added under an owner-approved exception (2026-11-14) to the repository's feature hold; the hold remains in force for everything else.
+review and apply through the normal visittray workflow. This layer was added under an owner-approved exception (2026-11-14). The later narrow hold lift (ADR-001) does not change the AI layer: it stays read-only and off by default. Patient tokens cannot open AI tools.
 
 The model backend can be any OpenAI-compatible endpoint, including local models (Ollama, vLLM, LM Studio). It is
 **off by default**, and no keys are stored in this repository. The whole AI layer has a hard kill switch: it is

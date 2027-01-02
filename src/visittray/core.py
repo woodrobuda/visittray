@@ -1,13 +1,16 @@
 """Shared hardened HTTP/SQLite service core.
 
-This module is intentionally identical across the clinquiry, aliastry,
-casendex and visittray repositories (see docs/DEVELOPER_SPEC.md).
+This module began as a shared core across related repositories. Visittray now
+diverges: see docs/DEVELOPER_SPEC.md and docs/ADR-001-narrow-hold-lift.md.
+Other repositories keep their own copies; this change does not edit them.
 It fixes the defects the four generated ports had in common:
 
 * SQLite connections are always closed (context manager commits/rolls back/closes).
 * Request bodies are size-capped, must be JSON objects, and sockets time out.
 * Callers authenticate with per-actor bearer tokens (stored as SHA-256 digests);
   the audit actor comes from the token, never from a client-supplied header.
+* Tokens expire. Access tokens are short-lived; refresh tokens rotate on use.
+* Principals have a type (`staff`, `patient`, `service`) in addition to role.
 * Every route declares a minimum role (read < write < admin).
 * Input errors return 400, unknown objects 404, role failures 403, conflicts 409,
   and unexpected errors a generic 500 without internal detail.
@@ -21,6 +24,7 @@ import argparse
 import hashlib
 import json
 import logging
+import os
 import re
 import secrets
 import sqlite3
@@ -28,19 +32,25 @@ import ssl
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-CORE_VERSION = "1.0.0"
+CORE_VERSION = "1.1.0"
 MAX_BODY_BYTES = 1_048_576
 REQUEST_TIMEOUT_SECONDS = 15
 ROLES = ("read", "write", "admin")
+PRINCIPAL_TYPES = ("staff", "patient", "service")
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 ACTOR_RE = re.compile(r"^[A-Za-z0-9._@-]{1,64}$")
-SENSITIVE_KEYS = frozenset({"ssn", "password", "password_hash", "token", "secret", "api_key"})
+SENSITIVE_KEYS = frozenset({
+    "ssn", "password", "password_hash", "token", "secret", "api_key",
+    "access_token", "refresh_token", "code", "enrollment_code",
+})
+SYNTHETIC_NOTICE = "Synthetic demonstration, not clinical decision support"
+READ_NOTICE = "Observed access only. Does not indicate understanding."
 
 log = logging.getLogger("service.access")
 
@@ -62,7 +72,45 @@ class PayloadTooLarge(Exception):
 
 
 def utc_now() -> str:
+    fixed = os.environ.get("VISITTRAY_NOW", "").strip()
+    if fixed:
+        return fixed
     return datetime.now(timezone.utc).isoformat()
+
+
+def parse_utc(value: str) -> datetime:
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+
+def add_seconds(iso: str, seconds: int) -> str:
+    return (parse_utc(iso) + timedelta(seconds=seconds)).astimezone(timezone.utc).isoformat()
+
+
+def env_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return max(minimum, min(maximum, value))
+
+
+def patient_access_ttl_seconds() -> int:
+    return env_int("VISITTRAY_PATIENT_ACCESS_TTL_MIN", 30, 1, 24 * 60) * 60
+
+
+def patient_refresh_ttl_seconds() -> int:
+    return env_int("VISITTRAY_PATIENT_REFRESH_TTL_DAYS", 14, 1, 90) * 86400
+
+
+def staff_token_ttl_seconds() -> int:
+    return env_int("VISITTRAY_STAFF_TOKEN_MAX_DAYS", 30, 1, 30) * 86400
+
+
+def enrollment_ttl_seconds() -> int:
+    return env_int("VISITTRAY_ENROLLMENT_TTL_HOURS", 24, 1, 168) * 3600
 
 
 def parse_bool(value: Any, field: str = "value") -> bool:
@@ -128,6 +176,11 @@ class Principal:
     actor: str
     role: str
     token_id: int
+    principal_type: str = "staff"
+    subject_person_id: int | None = None
+    scopes: str = ""
+    expires_at: str | None = None
+    chain_id: str = ""
 
     def has(self, role: str) -> bool:
         return ROLES.index(self.role) >= ROLES.index(role)
@@ -135,6 +188,21 @@ class Principal:
     def require(self, role: str) -> None:
         if not self.has(role):
             raise Forbidden(f"role '{role}' required")
+
+    def require_staff(self) -> None:
+        if self.principal_type != "staff":
+            raise Forbidden("staff principal required")
+
+    def require_patient(self) -> None:
+        if self.principal_type != "patient" or self.subject_person_id is None:
+            raise Forbidden("patient principal required")
+
+    @property
+    def is_patient(self) -> bool:
+        return self.principal_type == "patient"
+
+
+ANONYMOUS = Principal("anonymous", "read", 0, principal_type="anonymous")
 
 
 CORE_SCHEMA = """
@@ -170,8 +238,10 @@ class SQLiteStore:
             db.executescript(CORE_SCHEMA + self.schema)
             self.migrate(db)
 
-    def migrate(self, db: sqlite3.Connection) -> None:  # pragma: no cover - hook
-        """Override to apply schema migrations after the base schema exists."""
+    def migrate(self, db: sqlite3.Connection) -> None:
+        """Apply numbered SQL migrations after the base schema exists."""
+        from .migrate import apply_migrations
+        apply_migrations(db, self.database)
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -222,19 +292,45 @@ class SQLiteStore:
     def _digest(token: str) -> str:
         return hashlib.sha256(token.encode()).hexdigest()
 
-    def create_token(self, actor: str, role: str) -> str:
+    def create_token(self, actor: str, role: str, *, principal_type: str = "staff",
+                     subject_person_id: int | None = None, ttl_seconds: int | None = None,
+                     kind: str = "access", parent_token_id: int | None = None,
+                     chain_id: str = "", device_label: str = "", scopes: str = "",
+                     audit_actor: str = "cli") -> str:
         """Create a bearer token. The plaintext is returned once and never stored."""
         if not ACTOR_RE.fullmatch(actor or ""):
             raise BadRequest("actor must be 1-64 characters of A-Z a-z 0-9 . _ @ -")
         if role not in ROLES:
             raise BadRequest(f"role must be one of {', '.join(ROLES)}")
+        if principal_type not in PRINCIPAL_TYPES:
+            raise BadRequest("principal_type must be staff, patient, or service")
+        if principal_type == "patient":
+            if subject_person_id is None:
+                raise BadRequest("patient tokens require subject_person_id")
+            if role == "admin":
+                raise BadRequest("patient tokens cannot be admin")
+        if principal_type == "service" and role == "admin":
+            raise BadRequest("service tokens cannot be admin")
+        if kind not in {"access", "refresh"}:
+            raise BadRequest("kind must be access or refresh")
+        if ttl_seconds is None:
+            ttl_seconds = patient_access_ttl_seconds() if principal_type == "patient" and kind == "access" \
+                else patient_refresh_ttl_seconds() if principal_type == "patient" \
+                else staff_token_ttl_seconds()
         token = secrets.token_urlsafe(32)
+        now = utc_now()
+        chain = chain_id or secrets.token_hex(16)
         with self.connect() as db:
             cur = db.execute(
-                "INSERT INTO api_tokens(actor,role,token_sha256,created_at) VALUES(?,?,?,?)",
-                (actor, role, self._digest(token), utc_now()))
-            self.audit(db, "cli", "create_token", "api_token", cur.lastrowid,
-                       {"actor": actor, "role": role})
+                "INSERT INTO api_tokens(actor,role,principal_type,subject_person_id,scopes,token_sha256,"
+                "token_kind,created_at,expires_at,parent_token_id,chain_id,device_label,legacy) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0)",
+                (actor, role, principal_type, subject_person_id, scopes, self._digest(token),
+                 kind, now, add_seconds(now, ttl_seconds), parent_token_id, chain,
+                 parse_text(device_label, "device_label", 80)))
+            self.audit(db, audit_actor, "create_token", "api_token", cur.lastrowid,
+                       {"actor": actor, "role": role, "principal_type": principal_type,
+                        "kind": kind})
         return token
 
     def revoke_token(self, token_id: int) -> None:
@@ -245,19 +341,53 @@ class SQLiteStore:
                 raise NotFound(f"no active token {token_id}")
             self.audit(db, "cli", "revoke_token", "api_token", token_id)
 
+    def revoke_chain(self, chain_id: str, actor: str, action: str = "revoke_token") -> None:
+        if not chain_id:
+            return
+        now = utc_now()
+        with self.connect() as db:
+            db.execute("UPDATE api_tokens SET revoked_at=? WHERE chain_id=? AND revoked_at IS NULL",
+                       (now, chain_id))
+            self.audit(db, actor, action, "api_token", chain_id)
+
     def list_tokens(self) -> list[dict[str, Any]]:
         with self.connect() as db:
-            return [dict(r) for r in db.execute(
-                "SELECT token_id,actor,role,created_at,revoked_at FROM api_tokens ORDER BY token_id")]
+            rows = [dict(r) for r in db.execute(
+                "SELECT token_id,actor,role,principal_type,subject_person_id,token_kind,created_at,"
+                "expires_at,revoked_at,legacy FROM api_tokens ORDER BY token_id")]
+        now = utc_now()
+        for row in rows:
+            expired = bool(row["expires_at"] and row["expires_at"] <= now and not row["revoked_at"])
+            row["expired"] = expired
+            row["legacy"] = bool(row["legacy"])
+        return rows
 
     def authenticate(self, token: str) -> Principal | None:
         if not token or len(token) > 256:
             return None
+        now = utc_now()
         with self.connect() as db:
             row = db.execute(
-                "SELECT token_id,actor,role FROM api_tokens WHERE token_sha256=? AND revoked_at IS NULL",
+                "SELECT token_id,actor,role,principal_type,subject_person_id,scopes,expires_at,chain_id,"
+                "token_kind FROM api_tokens WHERE token_sha256=? AND revoked_at IS NULL",
                 (self._digest(token),)).fetchone()
-        return None if row is None else Principal(row["actor"], row["role"], row["token_id"])
+            if row is None or row["token_kind"] != "access":  # noqa: S105 - column value, not a secret
+                return None
+            if row["expires_at"] and row["expires_at"] <= now:
+                return None
+            db.execute("UPDATE api_tokens SET last_used_at=? WHERE token_id=?", (now, row["token_id"]))
+        return Principal(row["actor"], row["role"], row["token_id"], row["principal_type"],
+                         row["subject_person_id"], row["scopes"] or "", row["expires_at"],
+                         row["chain_id"] or "")
+
+    def lookup_refresh(self, token: str) -> dict[str, Any] | None:
+        if not token or len(token) > 256:
+            return None
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT * FROM api_tokens WHERE token_sha256=? AND token_kind='refresh'",
+                (self._digest(token),)).fetchone()
+        return None if row is None else dict(row)
 
 
 RouteFunc = Callable[[Any, Principal, dict[str, str], dict[str, str], dict[str, Any]], tuple[int, Any]]
@@ -269,10 +399,11 @@ class Route:
     pattern: re.Pattern[str]
     role: str
     func: RouteFunc
+    auth: bool = True
 
 
-def route(method: str, pattern: str, role: str, func: RouteFunc) -> Route:
-    return Route(method, re.compile(pattern), role, func)
+def route(method: str, pattern: str, role: str, func: RouteFunc, *, auth: bool = True) -> Route:
+    return Route(method, re.compile(pattern), role, func, auth)
 
 
 class JSONHandler(BaseHTTPRequestHandler):
@@ -344,10 +475,13 @@ class JSONHandler(BaseHTTPRequestHandler):
             if matched is None:
                 return self._send(405, {"error": "method not allowed"},
                                   {"Allow": ", ".join(sorted({r.method for r in candidates}))})
-            principal = self._principal()
-            if principal is None:
-                return self._send(401, {"error": "unauthorized"}, {"WWW-Authenticate": "Bearer"})
-            principal.require(matched.role)
+            if matched.auth:
+                principal = self._principal()
+                if principal is None:
+                    return self._send(401, {"error": "unauthorized"}, {"WWW-Authenticate": "Bearer"})
+                principal.require(matched.role)
+            else:
+                principal = ANONYMOUS
             match = matched.pattern.fullmatch(path)
             params = match.groupdict() if match else {}
             raw_query = parse_qs(parsed.query, keep_blank_values=True, max_num_fields=50)
@@ -448,6 +582,11 @@ def run_common(args: argparse.Namespace, service: SQLiteStore, handler: type[JSO
         return True
     if args.command == "serve":
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+        legacy = [t for t in service.list_tokens() if t.get("legacy") and not t.get("revoked_at")]
+        if legacy:
+            logging.getLogger("service.access").warning(
+                "%s legacy token(s) received expiry during migration; rotate them with create-token",
+                len(legacy))
         server = build_server(make_handler(handler, service), args.host, args.port,
                               args.tls_cert, args.tls_key, args.behind_tls_proxy)
         scheme = "https" if args.tls_cert else "http"

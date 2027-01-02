@@ -497,7 +497,14 @@ async fn login_post(State(state): State<UiState>, headers: HeaderMap, body: Byte
     let user = if token.is_empty() || token.len() > 512 {
         None
     } else {
-        state.pc.store.authenticate(token).await.ok().flatten()
+        state
+            .pc
+            .store
+            .authenticate(token)
+            .await
+            .ok()
+            .flatten()
+            .filter(|p| p.principal_type == "staff")
     };
     let Some(user) = user else {
         return login_page(&state, "Sign-in failed. Check the access token.", 401);

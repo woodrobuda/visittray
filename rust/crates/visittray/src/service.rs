@@ -8,7 +8,9 @@ use sqlx::Row;
 
 use crate::error::{AppError, Result};
 use crate::parse::{parse_int, parse_text};
-use crate::store::{row_to_json, Store};
+use crate::store::{
+    enrollment_ttl_seconds, patient_access_ttl_seconds, row_to_json, Store, READ_NOTICE, SYNTHETIC_NOTICE,
+};
 use crate::timeutil::{parse_date, parse_datetime, utc_now};
 
 pub const PERSON_TEXT_FIELDS: [&str; 12] = [
@@ -123,8 +125,9 @@ pub struct Visittray {
 
 impl Visittray {
     pub async fn open(database: impl AsRef<Path>) -> Result<Self> {
-        let store = Store::open(database).await?;
+        let store = Store::open_without_migrate(database).await?;
         sqlx::raw_sql(SCHEMA).execute(&store.pool).await?;
+        crate::migrate::apply_migrations(&store.pool).await?;
         Ok(Self { store })
     }
 
@@ -736,6 +739,386 @@ impl Visittray {
             .await?;
         self.review(review_id).await
     }
+
+    pub async fn create_enrollment(&self, person_id: i64, actor: &str, ttl_hours: Option<i64>) -> Result<Value> {
+        self.require_role(person_id, "patient", "person_id").await?;
+        let hours = match ttl_hours {
+            Some(h) if (1..=168).contains(&h) => h,
+            Some(_) => return Err(AppError::bad("ttl_hours must be >= 1")),
+            None => enrollment_ttl_seconds() / 3600,
+        };
+        const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        let mut raw = [0u8; 12];
+        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut raw);
+        let chars: String = raw
+            .iter()
+            .map(|b| ALPHABET[(*b as usize) % ALPHABET.len()] as char)
+            .collect();
+        let code = format!("{}-{}-{}", &chars[0..4], &chars[4..8], &chars[8..12]);
+        let now = utc_now();
+        let expires = crate::timeutil::add_seconds(&now, hours * 3600);
+        let result = sqlx::query(
+            "INSERT INTO enrollment_codes(code_sha256,person_id,created_by,created_at,expires_at) VALUES(?,?,?,?,?)",
+        )
+        .bind(Store::digest(&chars))
+        .bind(person_id)
+        .bind(actor)
+        .bind(&now)
+        .bind(&expires)
+        .execute(&self.store.pool)
+        .await?;
+        self.store
+            .audit(
+                actor,
+                "create_enrollment",
+                "enrollment",
+                Some(result.last_insert_rowid().to_string()),
+                Some(json!({"person_id": person_id})),
+            )
+            .await?;
+        Ok(json!({
+            "enrollment_id": result.last_insert_rowid(),
+            "code": code,
+            "expires_at": expires,
+            "person_id": person_id,
+            "notice": SYNTHETIC_NOTICE,
+        }))
+    }
+
+    pub async fn enroll(&self, code: &Value, device_label: &Value) -> Result<Value> {
+        let presented = parse_text(Some(code), "code", 32, true)?
+            .to_uppercase()
+            .replace(['-', ' '], "");
+        let label = parse_text(Some(device_label), "device_label", 80, false)?;
+        let digest = Store::digest(&presented);
+        let now = utc_now();
+        let row = sqlx::query("SELECT * FROM enrollment_codes WHERE code_sha256=?")
+            .bind(&digest)
+            .fetch_optional(&self.store.pool)
+            .await?;
+        let Some(row) = row else {
+            self.store
+                .audit(
+                    "anonymous",
+                    "enroll_failed",
+                    "enrollment",
+                    None,
+                    Some(json!({"reason": "unknown"})),
+                )
+                .await?;
+            return Err(AppError::bad("enrollment code is invalid or expired"));
+        };
+        let used: Option<String> = row.get("used_at");
+        let expires: String = row.get("expires_at");
+        let attempts: i64 = row.get("attempts");
+        let code_id: i64 = row.get("code_id");
+        let person_id: i64 = row.get("person_id");
+        if used.is_some() || expires <= now || attempts >= 5 {
+            sqlx::query("UPDATE enrollment_codes SET attempts=attempts+1 WHERE code_id=?")
+                .bind(code_id)
+                .execute(&self.store.pool)
+                .await?;
+            self.store
+                .audit(
+                    "anonymous",
+                    "enroll_failed",
+                    "enrollment",
+                    Some(code_id.to_string()),
+                    Some(json!({"reason": "unusable"})),
+                )
+                .await?;
+            return Err(AppError::bad("enrollment code is invalid or expired"));
+        }
+        match self.role_of(person_id).await? {
+            Some(role) if role == "patient" || role == "both" => {}
+            _ => return Err(AppError::bad("enrollment code is invalid or expired")),
+        }
+        sqlx::query("UPDATE enrollment_codes SET used_at=? WHERE code_id=?")
+            .bind(&now)
+            .bind(code_id)
+            .execute(&self.store.pool)
+            .await?;
+        let actor = format!("patient-{person_id}");
+        self.store
+            .audit(&actor, "enroll", "person", Some(person_id.to_string()), None)
+            .await?;
+        let mut chain_raw = [0u8; 16];
+        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut chain_raw);
+        let chain_id = hex::encode(chain_raw);
+        let refresh = self
+            .store
+            .create_token_ex(
+                &actor,
+                "write",
+                "patient",
+                Some(person_id),
+                "refresh",
+                None,
+                &chain_id,
+                &label,
+                &actor,
+            )
+            .await?;
+        let refresh_row = self.store.lookup_refresh(&refresh).await?;
+        let parent = refresh_row
+            .as_ref()
+            .and_then(|v| v.get("token_id"))
+            .and_then(|v| v.as_i64());
+        let access = self
+            .store
+            .create_token_ex(
+                &actor,
+                "write",
+                "patient",
+                Some(person_id),
+                "access",
+                parent,
+                &chain_id,
+                &label,
+                &actor,
+            )
+            .await?;
+        Ok(json!({
+            "access_token": access,
+            "refresh_token": refresh,
+            "expires_in": patient_access_ttl_seconds(),
+            "person_id": person_id,
+            "notice": READ_NOTICE,
+            "synthetic_notice": SYNTHETIC_NOTICE,
+        }))
+    }
+
+    pub async fn refresh_session(&self, refresh_token: &Value) -> Result<Value> {
+        let token = parse_text(Some(refresh_token), "refresh_token", 256, true)?;
+        let Some(row) = self.store.lookup_refresh(&token).await? else {
+            return Err(AppError::bad("refresh token is invalid"));
+        };
+        let now = utc_now();
+        let actor = row.get("actor").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let chain_id = row.get("chain_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if row.get("revoked_at").map(|v| !v.is_null()).unwrap_or(false) {
+            self.store
+                .revoke_chain(&chain_id, &actor, "token.reuse_detected")
+                .await?;
+            return Err(AppError::bad("refresh token is invalid"));
+        }
+        if let Some(exp) = row.get("expires_at").and_then(|v| v.as_str()) {
+            if exp <= now.as_str() {
+                return Err(AppError::bad("refresh token is invalid"));
+            }
+        }
+        let token_id = row.get("token_id").and_then(|v| v.as_i64()).unwrap_or(0);
+        sqlx::query("UPDATE api_tokens SET revoked_at=? WHERE token_id=?")
+            .bind(&now)
+            .bind(token_id)
+            .execute(&self.store.pool)
+            .await?;
+        sqlx::query(
+            "UPDATE api_tokens SET revoked_at=? WHERE chain_id=? AND token_kind='access' AND revoked_at IS NULL",
+        )
+        .bind(&now)
+        .bind(&chain_id)
+        .execute(&self.store.pool)
+        .await?;
+        self.store
+            .audit(&actor, "refresh_token", "api_token", Some(token_id.to_string()), None)
+            .await?;
+        let role = row.get("role").and_then(|v| v.as_str()).unwrap_or("write");
+        let principal_type = row.get("principal_type").and_then(|v| v.as_str()).unwrap_or("patient");
+        let subject = row.get("subject_person_id").and_then(|v| v.as_i64());
+        let label = row.get("device_label").and_then(|v| v.as_str()).unwrap_or("");
+        let new_refresh = self
+            .store
+            .create_token_ex(
+                &actor,
+                role,
+                principal_type,
+                subject,
+                "refresh",
+                Some(token_id),
+                &chain_id,
+                label,
+                &actor,
+            )
+            .await?;
+        let new_row = self.store.lookup_refresh(&new_refresh).await?;
+        let parent = new_row
+            .as_ref()
+            .and_then(|v| v.get("token_id"))
+            .and_then(|v| v.as_i64());
+        let access = self
+            .store
+            .create_token_ex(
+                &actor,
+                role,
+                principal_type,
+                subject,
+                "access",
+                parent,
+                &chain_id,
+                label,
+                &actor,
+            )
+            .await?;
+        Ok(json!({
+            "access_token": access,
+            "refresh_token": new_refresh,
+            "expires_in": patient_access_ttl_seconds(),
+            "person_id": subject,
+            "notice": READ_NOTICE,
+        }))
+    }
+
+    pub async fn logout(&self, chain_id: &str, actor: &str) -> Result<Value> {
+        self.store.revoke_chain(chain_id, actor, "logout").await?;
+        Ok(json!({"revoked": true}))
+    }
+
+    pub fn me(principal: &crate::store::Principal) -> Value {
+        json!({
+            "actor": principal.actor,
+            "role": principal.role,
+            "principal_type": principal.principal_type,
+            "subject_person_id": principal.subject_person_id,
+            "expires_at": principal.expires_at,
+            "token_id": principal.token_id,
+        })
+    }
+
+    pub async fn document_owner(&self, document_id: i64) -> Result<i64> {
+        let row = sqlx::query("SELECT patient_id FROM documents WHERE document_id=?")
+            .bind(document_id)
+            .fetch_optional(&self.store.pool)
+            .await?;
+        row.map(|r| r.get("patient_id"))
+            .ok_or_else(|| AppError::not_found(format!("No document found for id {document_id}")))
+    }
+
+    pub async fn record_read_event(
+        &self,
+        document_id: i64,
+        patient_id: i64,
+        data: &Value,
+        actor: &str,
+    ) -> Result<Value> {
+        let event_id = parse_text(data.get("event_id"), "event_id", 80, true)?;
+        let _ = parse_text(data.get("session_id"), "session_id", 80, false)?;
+        let _ = parse_text(data.get("client"), "client", 80, false)?;
+        let scroll = match data.get("scroll_pct") {
+            None | Some(Value::Null) => 0,
+            Some(v) => parse_int(v, "scroll_pct", Some(0), Some(100))?,
+        };
+        let dwell = match data.get("dwell_seconds") {
+            None | Some(Value::Null) => 0,
+            Some(v) => parse_int(v, "dwell_seconds", Some(0), Some(3600))?,
+        };
+        if self.document_owner(document_id).await? != patient_id {
+            return Err(AppError::not_found(format!("No document found for id {document_id}")));
+        }
+        let now = utc_now();
+        let existing = sqlx::query("SELECT event_id FROM read_event_ids WHERE event_id=?")
+            .bind(&event_id)
+            .fetch_optional(&self.store.pool)
+            .await?;
+        let current = sqlx::query("SELECT * FROM document_reads WHERE document_id=? AND patient_id=?")
+            .bind(document_id)
+            .bind(patient_id)
+            .fetch_optional(&self.store.pool)
+            .await?;
+        if existing.is_some() {
+            let mut stored = current.map(|r| row_to_json_owned(&r)).unwrap_or_else(|| {
+                json!({
+                    "document_id": document_id, "patient_id": patient_id, "first_read_at": now,
+                    "last_read_at": now, "read_count": 0, "max_scroll_pct": 0, "dwell_seconds": 0
+                })
+            });
+            stored["recorded"] = json!(true);
+            stored["duplicate"] = json!(true);
+            stored["notice"] = json!(READ_NOTICE);
+            stored["synthetic_notice"] = json!(SYNTHETIC_NOTICE);
+            return Ok(stored);
+        }
+        sqlx::query("INSERT INTO read_event_ids(event_id, received_at) VALUES(?,?)")
+            .bind(&event_id)
+            .bind(&now)
+            .execute(&self.store.pool)
+            .await?;
+        if current.is_none() {
+            sqlx::query(
+                "INSERT INTO document_reads(document_id,patient_id,first_read_at,last_read_at,read_count,max_scroll_pct,dwell_seconds) VALUES(?,?,?,?,1,?,?)",
+            )
+            .bind(document_id)
+            .bind(patient_id)
+            .bind(&now)
+            .bind(&now)
+            .bind(scroll)
+            .bind(dwell)
+            .execute(&self.store.pool)
+            .await?;
+        } else {
+            sqlx::query(
+                "UPDATE document_reads SET last_read_at=?, read_count=read_count+1, max_scroll_pct=MAX(max_scroll_pct, ?), dwell_seconds=dwell_seconds+? WHERE document_id=? AND patient_id=?",
+            )
+            .bind(&now)
+            .bind(scroll)
+            .bind(dwell)
+            .bind(document_id)
+            .bind(patient_id)
+            .execute(&self.store.pool)
+            .await?;
+        }
+        self.store
+            .audit(
+                actor,
+                "read_event",
+                "document",
+                Some(document_id.to_string()),
+                Some(json!({"patient_id": patient_id, "scroll_pct": scroll, "dwell_seconds": dwell})),
+            )
+            .await?;
+        let stored_row = sqlx::query("SELECT * FROM document_reads WHERE document_id=? AND patient_id=?")
+            .bind(document_id)
+            .bind(patient_id)
+            .fetch_one(&self.store.pool)
+            .await?;
+        let mut stored = row_to_json_owned(&stored_row);
+        stored["recorded"] = json!(true);
+        stored["duplicate"] = json!(false);
+        stored["notice"] = json!(READ_NOTICE);
+        stored["synthetic_notice"] = json!(SYNTHETIC_NOTICE);
+        Ok(stored)
+    }
+
+    pub async fn engagement(&self, patient_id: i64, actor: &str) -> Result<Value> {
+        if self.role_of(patient_id).await?.is_none() {
+            return Err(AppError::not_found(format!("No person found for id {patient_id}")));
+        }
+        let rows = sqlx::query(
+            "SELECT document_id, patient_id, first_read_at, last_read_at, read_count, max_scroll_pct, dwell_seconds FROM document_reads WHERE patient_id=? ORDER BY last_read_at DESC",
+        )
+        .bind(patient_id)
+        .fetch_all(&self.store.pool)
+        .await?;
+        self.store
+            .audit(
+                actor,
+                "read_engagement",
+                "person",
+                Some(patient_id.to_string()),
+                Some(json!({"results": rows.len()})),
+            )
+            .await?;
+        Ok(json!({
+            "patient_id": patient_id,
+            "documents": rows.iter().map(row_to_json_owned).collect::<Vec<_>>(),
+            "notice": READ_NOTICE,
+            "synthetic_notice": SYNTHETIC_NOTICE,
+        }))
+    }
+}
+
+fn row_to_json_owned(row: &sqlx::sqlite::SqliteRow) -> Value {
+    crate::store::row_to_json(row)
 }
 
 fn chunks(text: &str) -> Vec<(i64, String)> {

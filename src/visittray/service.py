@@ -8,11 +8,24 @@ unbounded bodies, the spoofable actor and unaudited reads (E-8).
 """
 from __future__ import annotations
 
+import secrets
 import sqlite3
 from datetime import date, datetime
 from typing import Any
 
-from .core import BadRequest, NotFound, SQLiteStore, parse_int, parse_text, utc_now
+from .core import (
+    READ_NOTICE,
+    SYNTHETIC_NOTICE,
+    BadRequest,
+    NotFound,
+    SQLiteStore,
+    add_seconds,
+    enrollment_ttl_seconds,
+    parse_int,
+    parse_text,
+    patient_access_ttl_seconds,
+    utc_now,
+)
 
 PERSON_TEXT_FIELDS = ("first_name", "middle_name", "last_name", "suffix", "maiden_name", "street", "city",
                       "state", "postal_code", "phone", "sex", "language")
@@ -340,3 +353,186 @@ class Visittray(SQLiteStore):
                 raise NotFound(f"No review found for id {review_id}")
             self.audit(db, actor, "resolve_review", "review", review_id)
             return self._review(db, review_id)
+
+    # -- enrollment and sessions -----------------------------------------------------
+    def create_enrollment(self, person_id: int, actor: str, ttl_hours: Any = None) -> dict[str, Any]:
+        person_id = parse_int(person_id, "person_id", 1)
+        hours = (enrollment_ttl_seconds() // 3600 if ttl_hours in (None, "")
+                 else parse_int(ttl_hours, "ttl_hours", 1, 168))
+        alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        raw = "".join(secrets.choice(alphabet) for _ in range(12))
+        code = f"{raw[0:4]}-{raw[4:8]}-{raw[8:12]}"
+        now = utc_now()
+        with self.connect() as db:
+            self._require_role(db, person_id, "patient", "person_id")
+            cur = db.execute(
+                "INSERT INTO enrollment_codes(code_sha256,person_id,created_by,created_at,expires_at) "
+                "VALUES(?,?,?,?,?)",
+                (self._digest(code.replace("-", "")), person_id, actor, now, add_seconds(now, hours * 3600)))
+            self.audit(db, actor, "create_enrollment", "enrollment", cur.lastrowid, {"person_id": person_id})
+            return {
+                "enrollment_id": cur.lastrowid,
+                "code": code,
+                "expires_at": add_seconds(now, hours * 3600),
+                "person_id": person_id,
+                "notice": SYNTHETIC_NOTICE,
+            }
+
+    def enroll(self, code: Any, device_label: Any = "") -> dict[str, Any]:
+        presented = parse_text(code, "code", 32, required=True).upper().replace("-", "").replace(" ", "")
+        label = parse_text(device_label, "device_label", 80)
+        digest = self._digest(presented)
+        now = utc_now()
+        with self.connect() as db:
+            row = db.execute("SELECT * FROM enrollment_codes WHERE code_sha256=?", (digest,)).fetchone()
+            if row is None:
+                self.audit(db, "anonymous", "enroll_failed", "enrollment", None, {"reason": "unknown"})
+                raise BadRequest("enrollment code is invalid or expired")
+            if row["used_at"] or row["expires_at"] <= now or row["attempts"] >= 5:
+                db.execute("UPDATE enrollment_codes SET attempts=attempts+1 WHERE code_id=?", (row["code_id"],))
+                self.audit(db, "anonymous", "enroll_failed", "enrollment", row["code_id"], {"reason": "unusable"})
+                raise BadRequest("enrollment code is invalid or expired")
+            person = db.execute("SELECT person_id, role FROM people WHERE person_id=?",
+                                (row["person_id"],)).fetchone()
+            if person is None or person["role"] not in {"patient", "both"}:
+                raise BadRequest("enrollment code is invalid or expired")
+            db.execute("UPDATE enrollment_codes SET used_at=? WHERE code_id=?", (now, row["code_id"]))
+            self.audit(db, f"patient-{person['person_id']}", "enroll", "person", person["person_id"])
+            person_id = person["person_id"]
+        actor = f"patient-{person_id}"
+        chain_id = secrets.token_hex(16)
+        refresh = self.create_token(
+            actor, "write", principal_type="patient", subject_person_id=person_id,
+            kind="refresh", chain_id=chain_id, device_label=label, audit_actor=actor)
+        refresh_row = self.lookup_refresh(refresh)
+        access = self.create_token(
+            actor, "write", principal_type="patient", subject_person_id=person_id,
+            kind="access", parent_token_id=None if refresh_row is None else refresh_row["token_id"],
+            chain_id=chain_id, device_label=label, audit_actor=actor)
+        return {
+            "access_token": access,
+            "refresh_token": refresh,
+            "expires_in": patient_access_ttl_seconds(),
+            "person_id": person_id,
+            "notice": READ_NOTICE,
+            "synthetic_notice": SYNTHETIC_NOTICE,
+        }
+
+    def refresh_session(self, refresh_token: Any) -> dict[str, Any]:
+        token = parse_text(refresh_token, "refresh_token", 256, required=True)
+        row = self.lookup_refresh(token)
+        now = utc_now()
+        if row is None:
+            raise BadRequest("refresh token is invalid")
+        if row["revoked_at"]:
+            self.revoke_chain(row["chain_id"], row["actor"], "token.reuse_detected")
+            raise BadRequest("refresh token is invalid")
+        if row["expires_at"] and row["expires_at"] <= now:
+            raise BadRequest("refresh token is invalid")
+        with self.connect() as db:
+            db.execute("UPDATE api_tokens SET revoked_at=? WHERE token_id=?", (now, row["token_id"]))
+            db.execute(
+                "UPDATE api_tokens SET revoked_at=? WHERE chain_id=? AND token_kind='access' AND revoked_at IS NULL",
+                (now, row["chain_id"]))
+            self.audit(db, row["actor"], "refresh_token", "api_token", row["token_id"])
+        new_refresh = self.create_token(
+            row["actor"], row["role"], principal_type=row["principal_type"],
+            subject_person_id=row["subject_person_id"], kind="refresh",
+            parent_token_id=row["token_id"], chain_id=row["chain_id"],
+            device_label=row["device_label"], audit_actor=row["actor"])
+        new_refresh_row = self.lookup_refresh(new_refresh)
+        access = self.create_token(
+            row["actor"], row["role"], principal_type=row["principal_type"],
+            subject_person_id=row["subject_person_id"], kind="access",
+            parent_token_id=None if new_refresh_row is None else new_refresh_row["token_id"],
+            chain_id=row["chain_id"], device_label=row["device_label"], audit_actor=row["actor"])
+        ttl = patient_access_ttl_seconds() if row["principal_type"] == "patient" else None
+        return {
+            "access_token": access,
+            "refresh_token": new_refresh,
+            "expires_in": ttl or patient_access_ttl_seconds(),
+            "person_id": row["subject_person_id"],
+            "notice": READ_NOTICE,
+        }
+
+    def logout(self, principal_chain: str, actor: str) -> dict[str, Any]:
+        self.revoke_chain(principal_chain, actor, "logout")
+        return {"revoked": True}
+
+    def me(self, principal: Any) -> dict[str, Any]:
+        return {
+            "actor": principal.actor,
+            "role": principal.role,
+            "principal_type": principal.principal_type,
+            "subject_person_id": principal.subject_person_id,
+            "expires_at": principal.expires_at,
+            "token_id": principal.token_id,
+        }
+
+    # -- read events -----------------------------------------------------------------
+    def record_read_event(self, document_id: int, patient_id: int, data: dict[str, Any], actor: str) -> dict[str, Any]:
+        event_id = parse_text(data.get("event_id"), "event_id", 80, required=True)
+        parse_text(data.get("session_id"), "session_id", 80)
+        parse_text(data.get("client"), "client", 80)
+        scroll = (0 if data.get("scroll_pct") in (None, "")
+                  else parse_int(data.get("scroll_pct"), "scroll_pct", 0, 100))
+        dwell = (0 if data.get("dwell_seconds") in (None, "")
+                 else parse_int(data.get("dwell_seconds"), "dwell_seconds", 0, 3600))
+        now = utc_now()
+        with self.connect() as db:
+            doc = db.execute("SELECT patient_id FROM documents WHERE document_id=?", (document_id,)).fetchone()
+            if doc is None or doc["patient_id"] != patient_id:
+                raise NotFound(f"No document found for id {document_id}")
+            existing_event = db.execute("SELECT event_id FROM read_event_ids WHERE event_id=?", (event_id,)).fetchone()
+            row = db.execute(
+                "SELECT * FROM document_reads WHERE document_id=? AND patient_id=?",
+                (document_id, patient_id)).fetchone()
+            if existing_event:
+                current = dict(row) if row else {
+                    "document_id": document_id, "patient_id": patient_id, "first_read_at": now,
+                    "last_read_at": now, "read_count": 0, "max_scroll_pct": 0, "dwell_seconds": 0,
+                }
+                current["recorded"] = True
+                current["duplicate"] = True
+                current["notice"] = READ_NOTICE
+                current["synthetic_notice"] = SYNTHETIC_NOTICE
+                return current
+            db.execute("INSERT INTO read_event_ids(event_id, received_at) VALUES(?,?)", (event_id, now))
+            if row is None:
+                db.execute(
+                    "INSERT INTO document_reads(document_id,patient_id,first_read_at,last_read_at,read_count,"
+                    "max_scroll_pct,dwell_seconds) VALUES(?,?,?,?,1,?,?)",
+                    (document_id, patient_id, now, now, scroll, dwell))
+            else:
+                db.execute(
+                    "UPDATE document_reads SET last_read_at=?, read_count=read_count+1, "
+                    "max_scroll_pct=MAX(max_scroll_pct, ?), dwell_seconds=dwell_seconds+? "
+                    "WHERE document_id=? AND patient_id=?",
+                    (now, scroll, dwell, document_id, patient_id))
+            self.audit(db, actor, "read_event", "document", document_id,
+                       {"patient_id": patient_id, "scroll_pct": scroll, "dwell_seconds": dwell})
+            stored = dict(db.execute(
+                "SELECT * FROM document_reads WHERE document_id=? AND patient_id=?",
+                (document_id, patient_id)).fetchone())
+        stored["recorded"] = True
+        stored["duplicate"] = False
+        stored["notice"] = READ_NOTICE
+        stored["synthetic_notice"] = SYNTHETIC_NOTICE
+        return stored
+
+    def engagement(self, patient_id: int, actor: str) -> dict[str, Any]:
+        patient_id = parse_int(patient_id, "patient_id", 1)
+        with self.connect() as db:
+            if db.execute("SELECT 1 FROM people WHERE person_id=?", (patient_id,)).fetchone() is None:
+                raise NotFound(f"No person found for id {patient_id}")
+            rows = [dict(r) for r in db.execute(
+                "SELECT document_id, patient_id, first_read_at, last_read_at, read_count, max_scroll_pct, "
+                "dwell_seconds FROM document_reads WHERE patient_id=? ORDER BY last_read_at DESC",
+                (patient_id,))]
+            self.audit(db, actor, "read_engagement", "person", patient_id, {"results": len(rows)})
+        return {
+            "patient_id": patient_id,
+            "documents": rows,
+            "notice": READ_NOTICE,
+            "synthetic_notice": SYNTHETIC_NOTICE,
+        }

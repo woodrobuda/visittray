@@ -68,6 +68,13 @@
       "text": "synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic"
     }
   ],
+  "engagement": {
+    "notice": "Observed access only. Does not indicate understanding.",
+    "patient_id": 1,
+    "read_count": 1
+  },
+  "enroll_person": 1,
+  "enrollment_person": 1,
   "errors": {
     "already_decided": "No pending provider request for this document",
     "bad_role_filter": "role filter must be patient or provider",
@@ -181,5 +188,25 @@
     "description": "Cardiology",
     "short_name": "CARD",
     "specialization_id": 1
-  }
+  },
+  "tokens": [
+    {
+      "actor": "parity-staff",
+      "legacy": false,
+      "principal_type": "staff",
+      "role": "read"
+    },
+    {
+      "actor": "patient-1",
+      "legacy": false,
+      "principal_type": "patient",
+      "role": "write"
+    },
+    {
+      "actor": "patient-1",
+      "legacy": false,
+      "principal_type": "patient",
+      "role": "write"
+    }
+  ]
 }

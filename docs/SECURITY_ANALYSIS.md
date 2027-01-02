@@ -18,9 +18,11 @@ Copyright 2026 Roy Woods. Licensed under the Apache License, Version 2.0. Analys
 | Risk | Rating | Note |
 |---|---|---|
 | Names, MRNs, document text unencrypted at rest | Medium | Encrypted volume; synthetic data only |
-| No per-patient/provider access scoping: any `read` token can read every document | Medium-High | Narrow token issue; scoping deferred by the feature hold |
-| No rate limiting; tokens do not expire | Low-Med | Proxy; rotation |
-| Original system's behaviour/controls unknown | n/a | Feature hold |
+| Patient principals cannot read another patient's objects; staff still see all patients | Low-Med | Care-team enforcement deferred |
+| `/auth/*` is not rate limited | Low-Med | High-entropy single-use codes; proxy rate limits recommended |
+| Tokens expire; refresh reuse revokes the chain | Low | Rotate staff tokens before expiry |
+| Encryption at rest still not provided | Medium | Encrypted volume; synthetic data only |
+| Original system's behaviour/controls unknown | n/a | Hold lifted only for the ADR-001 slice |
 | Docker image not built here | Info | |
 
 ## 5. Local scan results

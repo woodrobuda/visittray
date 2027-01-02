@@ -13,11 +13,15 @@ class VisittrayClient {
     required this.transport,
     required this.baseUrl,
     required this.token,
+    this.refreshToken,
+    this.onTokens,
   });
 
   final HttpTransport transport;
   final Uri baseUrl;
-  final String token;
+  String token;
+  String? refreshToken;
+  final Future<void> Function(String access, String refresh)? onTokens;
 
   Map<String, String> _headers({String? idempotencyKey}) {
     return <String, String>{
@@ -37,12 +41,23 @@ class VisittrayClient {
     String? idempotencyKey,
   }) async {
     final uri = baseUrl.replace(path: path, queryParameters: query);
-    final response = await transport.send(
+    var response = await transport.send(
       method: method,
       uri: uri,
       headers: _headers(idempotencyKey: idempotencyKey),
       body: body == null ? null : json.encode(body),
     );
+    if (response.status == 401 && refreshToken != null && refreshToken!.isNotEmpty) {
+      final refreshed = await refreshSession();
+      if (refreshed) {
+        response = await transport.send(
+          method: method,
+          uri: uri,
+          headers: _headers(idempotencyKey: idempotencyKey),
+          body: body == null ? null : json.encode(body),
+        );
+      }
+    }
     if (response.status >= 400) {
       String message = 'request failed';
       final decoded = response.jsonBody;
@@ -58,6 +73,63 @@ class VisittrayClient {
     final uri = baseUrl.replace(path: '/health');
     final response = await transport.send(method: 'GET', uri: uri);
     return response.status == 200;
+  }
+
+  Future<Map<String, dynamic>> enroll({required String code, String deviceLabel = 'patient phone'}) async {
+    final uri = baseUrl.replace(path: '/auth/enroll');
+    final response = await transport.send(
+      method: 'POST',
+      uri: uri,
+      headers: const <String, String>{'Accept': 'application/json', 'Content-Type': 'application/json'},
+      body: json.encode(<String, String>{'code': code, 'device_label': deviceLabel}),
+    );
+    if (response.status >= 400) {
+      throw ApiException(response.status, 'enrollment failed');
+    }
+    return Map<String, dynamic>.from(response.jsonBody as Map);
+  }
+
+  Future<bool> refreshSession() async {
+    if (refreshToken == null || refreshToken!.isEmpty) {
+      return false;
+    }
+    final uri = baseUrl.replace(path: '/auth/refresh');
+    final response = await transport.send(
+      method: 'POST',
+      uri: uri,
+      headers: const <String, String>{'Accept': 'application/json', 'Content-Type': 'application/json'},
+      body: json.encode(<String, String>{'refresh_token': refreshToken!}),
+    );
+    if (response.status >= 400) {
+      return false;
+    }
+    final body = Map<String, dynamic>.from(response.jsonBody as Map);
+    token = body['access_token'] as String;
+    refreshToken = body['refresh_token'] as String;
+    if (onTokens != null) {
+      await onTokens!(token, refreshToken!);
+    }
+    return true;
+  }
+
+  Future<Map<String, dynamic>> me() async {
+    final response = await _call('GET', '/me');
+    return Map<String, dynamic>.from(response.jsonBody as Map);
+  }
+
+  Future<void> recordReadEvent(int documentId) async {
+    final id = InputValidation.integer(documentId, 'document_id', minimum: 1);
+    await _call(
+      'POST',
+      '/documents/$id/read-events',
+      body: <String, dynamic>{
+        'event_id': 'mobile-$id-${DateTime.now().toUtc().millisecondsSinceEpoch}',
+        'session_id': 'mobile',
+        'scroll_pct': 100,
+        'dwell_seconds': 1,
+        'client': 'mobile/1.0',
+      },
+    );
   }
 
   Future<Person> getPerson(int personId) async {

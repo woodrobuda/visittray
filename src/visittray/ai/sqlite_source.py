@@ -67,12 +67,26 @@ def app_token_resolver(source: ReadOnlySQLite, role_map: Mapping[str, str] = DEF
         digest = hashlib.sha256(token.encode()).hexdigest()
         try:
             found = source.rows(
-                "SELECT actor, role FROM api_tokens WHERE token_sha256=? AND revoked_at IS NULL", (digest,)
+                "SELECT actor, role, principal_type, expires_at, token_kind FROM api_tokens "
+                "WHERE token_sha256=? AND revoked_at IS NULL", (digest,)
             )
         except ToolError:
             return None
         if not found or found[0]["role"] not in role_map:
             return None
-        return Principal(f"app:{found[0]['actor']}", role_map[found[0]["role"]], channel)
+        row = found[0]
+        if row.get("token_kind") not in (None, "access"):
+            return None
+        if row.get("principal_type") not in (None, "staff"):
+            return None
+        expires = row.get("expires_at")
+        if expires:
+            from datetime import datetime, timezone
+            try:
+                if datetime.fromisoformat(str(expires).replace("Z", "+00:00")) <= datetime.now(timezone.utc):
+                    return None
+            except ValueError:
+                return None
+        return Principal(f"app:{row['actor']}", role_map[row["role"]], channel)
 
     return resolve
