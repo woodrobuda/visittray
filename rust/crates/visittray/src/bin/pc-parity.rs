@@ -96,6 +96,22 @@ async fn run(db: &std::path::Path) -> Result<Value, visittray::AppError> {
     let resolved = pc
         .resolve_review(review["review_id"].as_i64().unwrap(), "parity")
         .await?;
+    pc.store.create_token("parity-staff", "read").await?;
+    let enrollment = pc
+        .create_enrollment(patient["person_id"].as_i64().unwrap(), "parity", None)
+        .await?;
+    let session = pc
+        .enroll(enrollment.get("code").unwrap_or(&json!("")), &json!("parity-phone"))
+        .await?;
+    pc.record_read_event(
+        doc["document_id"].as_i64().unwrap(),
+        patient["person_id"].as_i64().unwrap(),
+        &json!({"event_id": "parity-evt-1", "session_id": "parity", "scroll_pct": 50, "dwell_seconds": 8, "client": "parity"}),
+        &format!("patient-{}", patient["person_id"].as_i64().unwrap()),
+    )
+    .await?;
+    let engagement = pc.engagement(patient["person_id"].as_i64().unwrap(), "parity").await?;
+    let tokens = pc.store.list_tokens().await?;
     let errors = json!({
         "missing_last_name": pc.create_person(&json!({"first_name": "A"}), "parity").await.err().map(|e| e.client_message()),
         "bad_role_filter": pc.search_people("parity", Some("admin"), "", "", "", &json!(50)).await.err().map(|e| e.client_message()),
@@ -116,6 +132,19 @@ async fn run(db: &std::path::Path) -> Result<Value, visittray::AppError> {
         "documents": pc.list_documents("parity", None, None, &json!(50)).await?.into_iter().map(strip).collect::<Vec<_>>(),
         "reviews_resolved": pc.list_reviews("parity", "resolved", &json!(50)).await?.into_iter().map(strip).collect::<Vec<_>>(),
         "errors": errors,
+        "enrollment_person": enrollment["person_id"],
+        "enroll_person": session["person_id"],
+        "engagement": {
+            "patient_id": engagement["patient_id"],
+            "read_count": engagement["documents"].as_array().and_then(|d| d.first()).and_then(|d| d.get("read_count")).cloned().unwrap_or(json!(0)),
+            "notice": engagement["notice"],
+        },
+        "tokens": tokens.iter().map(|row| json!({
+            "actor": row.get("actor"),
+            "role": row.get("role"),
+            "principal_type": row.get("principal_type"),
+            "legacy": row.get("legacy"),
+        })).collect::<Vec<_>>(),
     }))
 }
 

@@ -25,7 +25,7 @@ The app opens on **Server setup**. Enter the clinic HTTPS address and optional T
 
 *Figure 1. Server setup. Release builds require HTTPS. Optional pins are SHA-256 values of the clinic TLS certificate.*
 
-On **Patient sign-in**, paste the operator-issued access token and the synthetic patient id. The token is stored in the device Keychain or Keystore.
+On **Patient sign-in**, enter the single-use enrollment code from your operator. The app stores short-lived access and refresh tokens in the device Keychain or Keystore and refreshes them when the access token expires. A pasted patient access token still works. Synthetic demonstration, not clinical decision support.
 
 ![Figure 2: Patient sign-in with server URL, access token and patient id](screenshots/02_sign_in.png)
 

@@ -7,6 +7,7 @@
 pub mod api;
 pub mod cli;
 pub mod error;
+pub mod migrate;
 pub mod parse;
 pub mod service;
 pub mod store;

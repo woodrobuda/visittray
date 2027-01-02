@@ -17,8 +17,9 @@ examples below are executed by the test suite (`tests/test_readme.py`).
 python -m venv .venv && . .venv/bin/activate
 python -m pip install --require-hashes -r requirements/dev-requirements.txt
 export PYTHONPATH=src
-python -m visittray create-token --actor clerk1 --role write   # printed once
+python -m visittray create-token --actor clerk1 --role write   # printed once; expires
 python -m visittray serve                                      # http://127.0.0.1:8082
+python -m visittray create-enrollment --person-id 1            # patient sign-in code
 ```
 
 Example person:

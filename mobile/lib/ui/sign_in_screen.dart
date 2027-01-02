@@ -15,15 +15,15 @@ class SignInScreen extends StatefulWidget {
 
 class _SignInScreenState extends State<SignInScreen> {
   final TextEditingController _url = TextEditingController(text: 'https://127.0.0.1:8082');
+  final TextEditingController _code = TextEditingController();
   final TextEditingController _token = TextEditingController();
-  final TextEditingController _patient = TextEditingController(text: '1');
   final TextEditingController _ai = TextEditingController();
 
   @override
   void dispose() {
     _url.dispose();
+    _code.dispose();
     _token.dispose();
-    _patient.dispose();
     _ai.dispose();
     super.dispose();
   }
@@ -40,20 +40,23 @@ class _SignInScreenState extends State<SignInScreen> {
           const SizedBox(height: 16),
           Text('Patient sign-in', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 8),
-          const Text('Use the access token and patient id issued by your operator. Tokens stay in the device keystore.'),
+          const Text(
+            'Enter the single-use enrollment code from your operator. '
+            'The app stores short-lived tokens in the device keystore and refreshes them when they expire. '
+            'Synthetic demonstration, not clinical decision support.',
+          ),
           const SizedBox(height: 16),
           TextField(controller: _url, decoration: const InputDecoration(labelText: 'Server URL')),
           const SizedBox(height: 12),
           TextField(
-            controller: _token,
-            obscureText: true,
-            decoration: const InputDecoration(labelText: 'Access token'),
+            controller: _code,
+            decoration: const InputDecoration(labelText: 'Enrollment code'),
           ),
           const SizedBox(height: 12),
           TextField(
-            controller: _patient,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Patient id'),
+            controller: _token,
+            obscureText: true,
+            decoration: const InputDecoration(labelText: 'Or paste a patient access token'),
           ),
           const SizedBox(height: 12),
           TextField(controller: _ai, decoration: const InputDecoration(labelText: 'Optional AI URL (off unless enabled)')),
@@ -68,7 +71,7 @@ class _SignInScreenState extends State<SignInScreen> {
                 : () => c.signIn(
                       serverUrl: _url.text,
                       rawToken: _token.text,
-                      personId: int.tryParse(_patient.text) ?? 0,
+                      enrollmentCode: _code.text,
                       aiUrl: _ai.text,
                     ),
             child: Text(c.busy ? 'Signing in…' : 'Sign in'),

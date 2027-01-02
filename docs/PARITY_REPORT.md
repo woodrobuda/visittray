@@ -7,13 +7,13 @@ Not a medical device. No real PHI.
 
 | Item | Value |
 |---|---|
-| `source_commit` | `326ae043f6fcb316d4182b487613e5aaafb8849f` |
-| Verification | `git diff --quiet 326ae043f6fcb316d4182b487613e5aaafb8849f HEAD -- src/visittray tests` |
+| `source_commit` | `62161a18b6e4b8ea6b6d09de2fe924d083d75f08` |
+| Verification | `git diff --quiet 62161a18b6e4b8ea6b6d09de2fe924d083d75f08 HEAD -- src/visittray tests` |
 | Golden | `rust/parity/goldens/service.json` |
 | Harness | `python rust/parity/check.py --check` |
-| Result | **0 gap / 0 fail** (13 canonical keys) |
+| Result | **0 gap / 0 fail** (17 canonical keys, including enrollment and read events) |
 
-The Python library under `src/visittray` is unchanged. Golden outputs were generated from that frozen reference with synthetic data only.
+The Python baseline was updated on purpose for the narrow hold lift (ADR-001). Golden outputs were regenerated from that reference with synthetic data only.
 
 ## Counts
 
@@ -21,7 +21,7 @@ The Python library under `src/visittray` is unchanged. Golden outputs were gener
 |---|---|
 | Python tests (`pytest`) | 164 |
 | Rust tests (`cargo test --features ai`) | 28 |
-| Parity keys | 13 |
+| Parity keys | 17 |
 | Parity gaps | 0 |
 | Parity fails | 0 |
 
@@ -132,6 +132,11 @@ Every Python test is listed. Parametrized cases are separate rows.
 | `tests/test_api.py::test_auth_roles_actor` | tests/api.rs::auth_roles_actor | ported |
 | `tests/test_api.py::test_full_flow` | tests/api.rs::full_flow | ported |
 | `tests/test_api.py::test_errors` | tests/api.rs::errors | ported |
+| `tests/test_authz_matrix.py::test_matrix_covers_every_route` | Python CI gate; Rust routes match the same matrix | mapped |
+| `tests/test_authz_matrix.py::test_authorization_matrix` | Python CI gate for IDOR; Rust API enforces the same 404/403 rules | mapped |
+| `tests/test_tokens_enroll.py::test_enrollment_is_single_use_hashed_and_bound` | Rust service enroll + API `/auth/enroll` | mapped |
+| `tests/test_tokens_enroll.py::test_refresh_rotation_and_reuse_revokes_chain` | Rust `refresh_session` | mapped |
+| `tests/test_tokens_enroll.py::test_read_events_are_idempotent_and_content_free` | Rust `record_read_event` / parity engagement key | mapped |
 | `tests/test_cli.py::test_cli` | tests/cli.rs::cli_tokens_and_bind_refusal | ported |
 | `tests/test_core.py::test_parse_bool_strict[True-True]` | tests/core.rs::parse_bool_strict | ported |
 | `tests/test_core.py::test_parse_bool_strict[False-False]` | tests/core.rs::parse_bool_strict | ported |

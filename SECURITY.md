@@ -16,6 +16,7 @@ Only the latest commit on the default branch is maintained.
 ## Security posture (summary)
 
 * Per-actor bearer tokens (stored as SHA-256 digests); roles read < write < admin.
+* Tokens expire. Patient tokens are bound to one subject. Cross-patient object access returns 404.
 * Audit actor is taken from the authenticated token; reads are audited.
 * Request bodies capped at 1 MiB; socket timeouts; strict input validation.
 * Non-loopback binding requires TLS (`--tls-cert/--tls-key`) or an explicit trusted-proxy flag.

@@ -5,8 +5,16 @@ Copyright 2026 Roy Woods. Licensed under the Apache License, Version 2.0.
 ## Unreleased
 
 ### Changed
+- Narrow feature-hold lift (ADR-001): patient principals, expiring tokens, object
+  authorization, and content-free read events. Visittray `core.py` now diverges from
+  copies in other repositories, which were left unchanged.
 - Removed leftover legacy product names from documentation, notices, the AI summary tool, and
   web-console screenshots.
+
+### Added
+- Patient enrollment codes, refresh-token rotation, schema migrations, and a
+  route-by-principal authorization matrix test used as a CI gate.
+- Flutter patient sign-in with enrollment codes and automatic token refresh.
 
 ### Added
 - Patient-facing Flutter iOS/Android app in `mobile/` with Keychain/Keystore token storage,

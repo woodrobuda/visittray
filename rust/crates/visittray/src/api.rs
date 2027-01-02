@@ -27,6 +27,11 @@ pub struct ApiState {
 pub fn router(state: ApiState) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/auth/enroll", post(enroll))
+        .route("/auth/refresh", post(refresh_session))
+        .route("/auth/logout", post(logout))
+        .route("/me", get(me))
+        .route("/admin/enrollments", post(create_enrollment))
         .route("/people", get(search_people).post(create_person))
         .route("/people/:person_id", get(get_person))
         .route("/specializations", post(add_specialization))
@@ -35,6 +40,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/documents", get(list_documents).post(create_document))
         .route("/documents/:document_id", get(get_document))
         .route("/documents/:document_id/request-decision", post(decide))
+        .route("/documents/:document_id/read-events", post(record_read_event))
+        .route("/patients/:patient_id/engagement", get(engagement))
         .route("/reviews", get(list_reviews).post(add_review))
         .route("/reviews/:review_id", get(get_review))
         .route("/reviews/:review_id/resolve", post(resolve_review))
@@ -65,6 +72,9 @@ async fn fallback(method: Method, uri: Uri) -> Response {
 
 fn known_path(path: &str) -> bool {
     path == "/health"
+        || path.starts_with("/auth/")
+        || path == "/me"
+        || path.starts_with("/admin/")
         || path == "/people"
         || path.starts_with("/people/")
         || path == "/specializations"
@@ -72,6 +82,7 @@ fn known_path(path: &str) -> bool {
         || path == "/appointments"
         || path == "/documents"
         || path.starts_with("/documents/")
+        || path.starts_with("/patients/")
         || path == "/reviews"
         || path.starts_with("/reviews/")
         || path == "/audit"
@@ -79,11 +90,18 @@ fn known_path(path: &str) -> bool {
 
 fn allowed_methods(path: &str) -> &'static str {
     match path {
-        "/health" | "/audit" => "GET",
+        "/health" | "/audit" | "/me" => "GET",
         "/people" | "/appointments" | "/documents" | "/reviews" => "GET, POST",
-        "/specializations" => "POST",
+        "/specializations" | "/auth/enroll" | "/auth/refresh" | "/auth/logout" | "/admin/enrollments" => "POST",
         p if p.starts_with("/people/") => "GET",
-        p if p.contains("/request-decision") || p.ends_with("/resolve") || p.ends_with("/specializations") => "POST",
+        p if p.contains("/request-decision")
+            || p.ends_with("/resolve")
+            || p.ends_with("/specializations")
+            || p.ends_with("/read-events") =>
+        {
+            "POST"
+        }
+        p if p.starts_with("/patients/") => "GET",
         p if p.starts_with("/documents/") || p.starts_with("/reviews/") => "GET",
         _ => "GET, POST",
     }
@@ -178,6 +196,127 @@ fn path_id(raw: &str, key: &str) -> Result<i64, AppError> {
     parse_int_str(raw, key, Some(1), None)
 }
 
+fn staff_only(p: &Principal) -> Result<(), AppError> {
+    p.require_staff()
+}
+
+async fn deny_person(state: &ApiState, p: &Principal, person_id: i64) -> Result<(), AppError> {
+    if p.is_patient() && p.subject_person_id != Some(person_id) {
+        state
+            .pc
+            .store
+            .audit(
+                &p.actor,
+                "access_denied",
+                "person",
+                Some(person_id.to_string()),
+                Some(json!({"principal_type": p.principal_type, "token_id": p.token_id})),
+            )
+            .await?;
+        return Err(AppError::not_found(format!("No person found for id {person_id}")));
+    }
+    Ok(())
+}
+
+async fn deny_document(state: &ApiState, p: &Principal, document_id: i64) -> Result<(), AppError> {
+    let owner = state.pc.document_owner(document_id).await?;
+    if p.is_patient() && p.subject_person_id != Some(owner) {
+        state
+            .pc
+            .store
+            .audit(
+                &p.actor,
+                "access_denied",
+                "document",
+                Some(document_id.to_string()),
+                Some(json!({"principal_type": p.principal_type, "token_id": p.token_id})),
+            )
+            .await?;
+        return Err(AppError::not_found(format!("No document found for id {document_id}")));
+    }
+    Ok(())
+}
+
+async fn enroll(State(state): State<ApiState>, body: Bytes) -> Response {
+    let parsed = match read_json(&body) {
+        Ok(v) => v,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    match state
+        .pc
+        .enroll(
+            parsed.get("code").unwrap_or(&Value::Null),
+            parsed.get("device_label").unwrap_or(&json!("")),
+        )
+        .await
+    {
+        Ok(v) => json_response(StatusCode::OK, v, state.tls_enabled, None),
+        Err(e) => map_error(e, state.tls_enabled),
+    }
+}
+
+async fn refresh_session(State(state): State<ApiState>, body: Bytes) -> Response {
+    let parsed = match read_json(&body) {
+        Ok(v) => v,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    match state
+        .pc
+        .refresh_session(parsed.get("refresh_token").unwrap_or(&Value::Null))
+        .await
+    {
+        Ok(v) => json_response(StatusCode::OK, v, state.tls_enabled, None),
+        Err(e) => map_error(e, state.tls_enabled),
+    }
+}
+
+async fn logout(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    let p = match principal(&state, &headers).await {
+        Ok(p) => p,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    match state.pc.logout(&p.chain_id, &p.actor).await {
+        Ok(v) => json_response(StatusCode::OK, v, state.tls_enabled, None),
+        Err(e) => map_error(e, state.tls_enabled),
+    }
+}
+
+async fn me(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    match principal(&state, &headers).await {
+        Ok(p) => json_response(StatusCode::OK, Visittray::me(&p), state.tls_enabled, None),
+        Err(e) => map_error(e, state.tls_enabled),
+    }
+}
+
+async fn create_enrollment(State(state): State<ApiState>, headers: HeaderMap, body: Bytes) -> Response {
+    let p = match principal(&state, &headers).await {
+        Ok(p) => p,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    if let Err(e) = p.require("admin").and_then(|_| staff_only(&p)) {
+        return map_error(e, state.tls_enabled);
+    }
+    let parsed = match read_json(&body) {
+        Ok(v) => v,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    let result = async {
+        let person_id = parse_int(
+            parsed.get("person_id").unwrap_or(&Value::Null),
+            "person_id",
+            Some(1),
+            None,
+        )?;
+        let ttl = parsed.get("ttl_hours").and_then(|v| v.as_i64());
+        state.pc.create_enrollment(person_id, &p.actor, ttl).await
+    }
+    .await;
+    match result {
+        Ok(v) => json_response(StatusCode::CREATED, v, state.tls_enabled, None),
+        Err(e) => map_error(e, state.tls_enabled),
+    }
+}
+
 async fn search_people(
     State(state): State<ApiState>,
     headers: HeaderMap,
@@ -188,6 +327,12 @@ async fn search_people(
         Ok(p) => match p.require("read") {
             Err(e) => map_error(e, state.tls_enabled),
             Ok(()) => {
+                if p.is_patient() {
+                    return match state.pc.person(p.subject_person_id.unwrap_or(0), &p.actor).await {
+                        Ok(person) => json_response(StatusCode::OK, json!([person]), state.tls_enabled, None),
+                        Err(e) => map_error(e, state.tls_enabled),
+                    };
+                }
                 let limit = json!(query.get("limit").map(String::as_str).unwrap_or("50"));
                 match state
                     .pc
@@ -219,9 +364,12 @@ async fn get_person(State(state): State<ApiState>, headers: HeaderMap, Path(pers
     }
     match path_id(&person_id, "person_id") {
         Err(e) => map_error(e, state.tls_enabled),
-        Ok(id) => match state.pc.person(id, &p.actor).await {
-            Ok(v) => json_response(StatusCode::OK, v, state.tls_enabled, None),
+        Ok(id) => match deny_person(&state, &p, id).await {
             Err(e) => map_error(e, state.tls_enabled),
+            Ok(()) => match state.pc.person(id, &p.actor).await {
+                Ok(v) => json_response(StatusCode::OK, v, state.tls_enabled, None),
+                Err(e) => map_error(e, state.tls_enabled),
+            },
         },
     }
 }
@@ -246,7 +394,7 @@ where
         Ok(p) => p,
         Err(e) => return map_error(e, state.tls_enabled),
     };
-    if let Err(e) = p.require("write") {
+    if let Err(e) = p.require("write").and_then(|_| staff_only(&p)) {
         return map_error(e, state.tls_enabled);
     }
     let parsed = match read_json(body) {
@@ -292,7 +440,7 @@ async fn assign_specialization(
         Ok(p) => p,
         Err(e) => return map_error(e, state.tls_enabled),
     };
-    if let Err(e) = p.require("write") {
+    if let Err(e) = p.require("write").and_then(|_| staff_only(&p)) {
         return map_error(e, state.tls_enabled);
     }
     let parsed = match read_json(&body) {
@@ -329,8 +477,16 @@ async fn list_appointments(
         return map_error(e, state.tls_enabled);
     }
     let result = async {
-        let patient_id = opt_id(&query, "patient_id")?;
-        let provider_id = opt_id(&query, "provider_id")?;
+        let patient_id = if p.is_patient() {
+            p.subject_person_id
+        } else {
+            opt_id(&query, "patient_id")?
+        };
+        let provider_id = if p.is_patient() {
+            None
+        } else {
+            opt_id(&query, "provider_id")?
+        };
         let limit = json!(query.get("limit").map(String::as_str).unwrap_or("500"));
         state
             .pc
@@ -368,8 +524,16 @@ async fn list_documents(
         return map_error(e, state.tls_enabled);
     }
     let result = async {
-        let patient_id = opt_id(&query, "patient_id")?;
-        let provider_id = opt_id(&query, "provider_id")?;
+        let patient_id = if p.is_patient() {
+            p.subject_person_id
+        } else {
+            opt_id(&query, "patient_id")?
+        };
+        let provider_id = if p.is_patient() {
+            None
+        } else {
+            opt_id(&query, "provider_id")?
+        };
         let limit = json!(query.get("limit").map(String::as_str).unwrap_or("100"));
         state.pc.list_documents(&p.actor, patient_id, provider_id, &limit).await
     }
@@ -390,22 +554,95 @@ async fn get_document(State(state): State<ApiState>, headers: HeaderMap, Path(do
     }
     match path_id(&document_id, "document_id") {
         Err(e) => map_error(e, state.tls_enabled),
-        Ok(id) => match state.pc.get_document(id, &p.actor).await {
-            Ok(v) => json_response(StatusCode::OK, v, state.tls_enabled, None),
+        Ok(id) => match deny_document(&state, &p, id).await {
             Err(e) => map_error(e, state.tls_enabled),
+            Ok(()) => match state.pc.get_document(id, &p.actor).await {
+                Ok(v) => json_response(StatusCode::OK, v, state.tls_enabled, None),
+                Err(e) => map_error(e, state.tls_enabled),
+            },
         },
     }
 }
 
 async fn create_document(State(state): State<ApiState>, headers: HeaderMap, body: Bytes) -> Response {
-    authed_write(
-        &state,
-        &headers,
-        &body,
-        |pc, actor, body| async move { pc.create_document(&body, &actor).await },
-        201,
-    )
-    .await
+    let p = match principal(&state, &headers).await {
+        Ok(p) => p,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    if let Err(e) = p.require("write") {
+        return map_error(e, state.tls_enabled);
+    }
+    let mut parsed = match read_json(&body) {
+        Ok(v) => v,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    if p.is_patient() {
+        if let Some(obj) = parsed.as_object_mut() {
+            obj.insert("patient_id".into(), json!(p.subject_person_id));
+        }
+        let doc_type = parsed.get("document_type").and_then(|v| v.as_str()).unwrap_or("");
+        if doc_type != "patient-message" && doc_type != "patient-check-in" {
+            return map_error(
+                AppError::forbidden("patients may only create patient-message or patient-check-in documents"),
+                state.tls_enabled,
+            );
+        }
+    } else if let Err(e) = staff_only(&p) {
+        return map_error(e, state.tls_enabled);
+    }
+    match state.pc.create_document(&parsed, &p.actor).await {
+        Ok(v) => json_response(StatusCode::CREATED, v, state.tls_enabled, None),
+        Err(e) => map_error(e, state.tls_enabled),
+    }
+}
+
+async fn record_read_event(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(document_id): Path<String>,
+    body: Bytes,
+) -> Response {
+    let p = match principal(&state, &headers).await {
+        Ok(p) => p,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    if let Err(e) = p.require("write").and_then(|_| p.require_patient()) {
+        return map_error(e, state.tls_enabled);
+    }
+    let parsed = match read_json(&body) {
+        Ok(v) => v,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    let result = async {
+        let id = path_id(&document_id, "document_id")?;
+        deny_document(&state, &p, id).await?;
+        state
+            .pc
+            .record_read_event(id, p.subject_person_id.unwrap_or(0), &parsed, &p.actor)
+            .await
+    }
+    .await;
+    match result {
+        Ok(v) => json_response(StatusCode::ACCEPTED, v, state.tls_enabled, None),
+        Err(e) => map_error(e, state.tls_enabled),
+    }
+}
+
+async fn engagement(State(state): State<ApiState>, headers: HeaderMap, Path(patient_id): Path<String>) -> Response {
+    let p = match principal(&state, &headers).await {
+        Ok(p) => p,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    if let Err(e) = p.require("read").and_then(|_| staff_only(&p)) {
+        return map_error(e, state.tls_enabled);
+    }
+    match path_id(&patient_id, "patient_id") {
+        Err(e) => map_error(e, state.tls_enabled),
+        Ok(id) => match state.pc.engagement(id, &p.actor).await {
+            Ok(v) => json_response(StatusCode::OK, v, state.tls_enabled, None),
+            Err(e) => map_error(e, state.tls_enabled),
+        },
+    }
 }
 
 async fn decide(
@@ -418,7 +655,7 @@ async fn decide(
         Ok(p) => p,
         Err(e) => return map_error(e, state.tls_enabled),
     };
-    if let Err(e) = p.require("write") {
+    if let Err(e) = p.require("write").and_then(|_| staff_only(&p)) {
         return map_error(e, state.tls_enabled);
     }
     let parsed = match read_json(&body) {
@@ -454,7 +691,7 @@ async fn list_reviews(
         Ok(p) => p,
         Err(e) => return map_error(e, state.tls_enabled),
     };
-    if let Err(e) = p.require("read") {
+    if let Err(e) = p.require("read").and_then(|_| staff_only(&p)) {
         return map_error(e, state.tls_enabled);
     }
     let status = query.get("status").map(String::as_str).unwrap_or("open");
@@ -470,7 +707,7 @@ async fn get_review(State(state): State<ApiState>, headers: HeaderMap, Path(revi
         Ok(p) => p,
         Err(e) => return map_error(e, state.tls_enabled),
     };
-    if let Err(e) = p.require("read") {
+    if let Err(e) = p.require("read").and_then(|_| staff_only(&p)) {
         return map_error(e, state.tls_enabled);
     }
     match path_id(&review_id, "review_id") {
@@ -498,7 +735,7 @@ async fn resolve_review(State(state): State<ApiState>, headers: HeaderMap, Path(
         Ok(p) => p,
         Err(e) => return map_error(e, state.tls_enabled),
     };
-    if let Err(e) = p.require("write") {
+    if let Err(e) = p.require("write").and_then(|_| staff_only(&p)) {
         return map_error(e, state.tls_enabled);
     }
     match path_id(&review_id, "review_id") {
@@ -519,7 +756,7 @@ async fn audit(
         Ok(p) => p,
         Err(e) => return map_error(e, state.tls_enabled),
     };
-    if let Err(e) = p.require("admin") {
+    if let Err(e) = p.require("admin").and_then(|_| staff_only(&p)) {
         return map_error(e, state.tls_enabled);
     }
     let limit = json!(query.get("limit").map(String::as_str).unwrap_or("100"));

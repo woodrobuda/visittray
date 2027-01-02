@@ -42,13 +42,13 @@ Inspected from `src/visittray/api.py`, `src/visittray/core.py`, `src/visittray/s
 |---|---|---|
 | Base URL | Python/Rust API default `127.0.0.1:8082` | Configurable HTTPS URL; HTTP only for loopback debug |
 | Health | `GET /health` unauthenticated → `{"status":"ok"}` | Used before sign-in |
-| Auth | `Authorization: Bearer <token>`; tokens stored server-side as SHA-256 | Token kept in Keychain/Keystore |
-| Roles | `read` < `write` < `admin` | Viewing needs `read`; sending messages/check-in needs `write` |
+| Auth | Enrollment code → access + refresh tokens; hashes stored server-side | Tokens kept in Keychain/Keystore; refresh on 401 |
+| Roles | `read` < `write` < `admin`; patient tokens bound to one subject | Patient sees only own records; server ignores a differing patient id |
 | Actor | Taken from the token, never from a client header | App never sends `X-Actor` |
 | Errors | 400 invalid, 401 token, 403 role, 404 unknown, 409 conflict, 413 too large, 500 generic | Mapped to calm banners; 401 keeps the outbox |
 | Body | JSON object, max 1 MiB | Client validates lengths before send |
 | TLS | Non-loopback bind requires TLS or trusted proxy; server minimum TLS 1.2 | Client prefers platform TLS 1.3; pinning optional |
-| Sessions | API tokens do not expire; UI cookies are web-only | App lock + idle timeout on device; 401 forces re-auth |
+| Sessions | Access tokens expire; refresh tokens rotate | App refreshes on 401; failed refresh forces re-auth |
 | Audit | Every read/write audited; details scrub sensitive keys | Client logger likewise redacts PHI and secrets |
 | Idempotency | No `Idempotency-Key` handler | Client sends the header anyway and stamps `[vt:<id>]` in document `summary` |
 | Versions / ETags | No ETag or resource version fields | Client SHA-256 checksum of canonical JSON is the local version |

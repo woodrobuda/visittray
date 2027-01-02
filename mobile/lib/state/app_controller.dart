@@ -58,6 +58,7 @@ class AppController extends ChangeNotifier {
   bool checkingIn = false;
   bool showingAi = false;
   String? token;
+  String? refreshToken;
   int? patientId;
   int? providerId;
   Person? patient;
@@ -81,6 +82,7 @@ class AppController extends ChangeNotifier {
     await store.open();
     await lock.load();
     token = await vault.read(VaultKeys.token);
+    refreshToken = await vault.read(VaultKeys.refreshToken);
     patient = await store.readPerson();
     appointments = await store.readAppointments();
     documents = await store.readDocuments();
@@ -152,8 +154,9 @@ class AppController extends ChangeNotifier {
 
   Future<void> signIn({
     required String serverUrl,
-    required String rawToken,
-    required int personId,
+    String rawToken = '',
+    String enrollmentCode = '',
+    int personId = 0,
     int? clinicProviderId,
     String? aiUrl,
   }) async {
@@ -162,8 +165,6 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     try {
       final uri = InputValidation.serverUrl(serverUrl, allowCleartext: config.allowCleartext);
-      final secret = InputValidation.token(rawToken);
-      final id = InputValidation.integer(personId, 'patient_id', minimum: 1);
       config = config.copyWith(
         apiBase: uri,
         demoMode: false,
@@ -172,13 +173,37 @@ class AppController extends ChangeNotifier {
             : InputValidation.serverUrl(aiUrl, allowCleartext: config.allowCleartext),
         clearAiBase: aiUrl == null || aiUrl.trim().isEmpty,
       );
-      final client = VisittrayClient(transport: transport, baseUrl: uri, token: secret);
+      final client = VisittrayClient(
+        transport: transport,
+        baseUrl: uri,
+        token: '',
+        onTokens: (String access, String refresh) async {
+          token = access;
+          refreshToken = refresh;
+          await vault.write(VaultKeys.token, access);
+          await vault.write(VaultKeys.refreshToken, refresh);
+        },
+      );
       await client.health();
-      patient = await client.getPerson(id);
-      patientId = id;
+      if (enrollmentCode.trim().isNotEmpty) {
+        final session = await client.enroll(code: enrollmentCode.trim());
+        token = session['access_token'] as String;
+        refreshToken = session['refresh_token'] as String;
+        patientId = session['person_id'] as int;
+      } else {
+        token = InputValidation.token(rawToken);
+        client.token = token!;
+        final me = await client.me();
+        patientId = (me['subject_person_id'] as int?) ?? personId;
+      }
+      client.token = token!;
+      client.refreshToken = refreshToken;
+      patient = await client.getPerson(patientId!);
       providerId = clinicProviderId ?? 2;
-      token = secret;
-      await vault.write(VaultKeys.token, secret);
+      await vault.write(VaultKeys.token, token!);
+      if (refreshToken != null) {
+        await vault.write(VaultKeys.refreshToken, refreshToken!);
+      }
       signedIn = true;
       await refresh();
     } on ValidationException catch (err) {
@@ -194,7 +219,9 @@ class AppController extends ChangeNotifier {
 
   Future<void> signOut() async {
     await vault.delete(VaultKeys.token);
+    await vault.delete(VaultKeys.refreshToken);
     token = null;
+    refreshToken = null;
     signedIn = false;
     serverSetupComplete = false;
     openVisit = null;
@@ -211,7 +238,18 @@ class AppController extends ChangeNotifier {
     if (token == null || config.demoMode) {
       return null;
     }
-    return VisittrayClient(transport: transport, baseUrl: config.apiBase, token: token!);
+    return VisittrayClient(
+      transport: transport,
+      baseUrl: config.apiBase,
+      token: token!,
+      refreshToken: refreshToken,
+      onTokens: (String access, String refresh) async {
+        token = access;
+        refreshToken = refresh;
+        await vault.write(VaultKeys.token, access);
+        await vault.write(VaultKeys.refreshToken, refresh);
+      },
+    );
   }
 
   Future<void> refresh() async {
@@ -234,6 +272,7 @@ class AppController extends ChangeNotifier {
       if (err.unauthorized) {
         banner = 'Your session ended. Sign in again. Unsent items stay in the queue.';
         await vault.delete(VaultKeys.token);
+        await vault.delete(VaultKeys.refreshToken);
         signedIn = false;
       } else {
         banner = 'Showing the last saved copy. Pull to refresh when you are back online.';
@@ -432,6 +471,10 @@ class AppController extends ChangeNotifier {
     openMessage = document;
     composingMessage = false;
     notifyListeners();
+    final client = _client;
+    if (client != null && document.documentId > 0) {
+      client.recordReadEvent(document.documentId).catchError((Object _) {});
+    }
   }
 
   void closeConversation() {

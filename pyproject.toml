@@ -25,6 +25,9 @@ visittray-ai = "visittray.ai.__main__:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+visittray = ["migrations/*.sql"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q -W error::ResourceWarning"
@@ -40,4 +43,6 @@ select = ["E", "F", "W", "I", "B", "S", "UP"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S101", "S105", "S106"]
+"src/visittray/core.py" = ["S105", "S106", "S107"]
+"src/visittray/service.py" = ["S105", "S106"]
 "rust/parity/*" = ["S404", "S603", "S607", "BLE001"]

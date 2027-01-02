@@ -21,7 +21,10 @@ class ApiBridge:
     def call(self, user: ui.UIUser, method: str, path: str, query: dict[str, str] | None = None,
              body: dict[str, Any] | None = None) -> Any:
         """Invoke the API route for ``method path`` as ``user``; raises Forbidden if the role is too low."""
-        principal = Principal(user.actor, user.role, dict(user.extra)["token_id"])
+        extra = dict(user.extra)
+        principal = Principal(user.actor, user.role, extra["token_id"],
+                              extra.get("principal_type", "staff"),
+                              extra.get("subject_person_id"))
         for route in self.handler.routes:
             match = route.pattern.fullmatch(path)
             if route.method == method and match:
@@ -32,16 +35,24 @@ class ApiBridge:
     def authenticate(self, token: str) -> ui.UIUser | None:
         """Sign-in uses the same bearer tokens as the API (``create-token``)."""
         principal = self.service.authenticate(token)
-        if principal is None:
+        if principal is None or principal.principal_type != "staff":
             return None
-        return ui.UIUser(principal.actor, principal.role, extra=(("token_id", principal.token_id),))
+        return ui.UIUser(principal.actor, principal.role, extra=(
+            ("token_id", principal.token_id),
+            ("principal_type", principal.principal_type),
+            ("subject_person_id", principal.subject_person_id),
+        ))
 
     def revalidate(self, user: ui.UIUser) -> bool:
         """Ends a UI session as soon as its token is revoked or its role changes."""
         with self.service.connect() as db:
-            row = db.execute("SELECT role FROM api_tokens WHERE token_id=? AND revoked_at IS NULL",
-                             (dict(user.extra).get("token_id"),)).fetchone()
-        return row is not None and row["role"] == user.role
+            row = db.execute(
+                "SELECT role, principal_type, expires_at FROM api_tokens WHERE token_id=? AND revoked_at IS NULL",
+                (dict(user.extra).get("token_id"),)).fetchone()
+        if row is None or row["role"] != user.role or row["principal_type"] != "staff":
+            return False
+        from .core import utc_now
+        return not (row["expires_at"] and row["expires_at"] <= utc_now())
 
     @staticmethod
     def audit_rows(events: list[dict[str, Any]]) -> list[list[Any]]:

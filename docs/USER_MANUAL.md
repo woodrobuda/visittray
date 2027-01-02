@@ -240,6 +240,11 @@ export REPO_AI_ENABLED=1
 
 ## 9. Patient mobile app
 
+Patients sign in with a single-use enrollment code. The app stores the access and refresh
+tokens in the device keystore and refreshes the session when the access token expires.
+A pasted patient access token still works if `/me` returns a subject patient.
+Synthetic demonstration, not clinical decision support.
+
 The Visittray Flutter app (`mobile/`) is for patients on iOS and Android. It is research software,
 not a medical device, and is for synthetic data only. Screens show a standing disclaimer.
 The illustrated mobile manual is [MOBILE_USER_MANUAL.md](../mobile/docs/MOBILE_USER_MANUAL.md)
@@ -301,7 +306,7 @@ A summary is requested only after you tap **Request advisory visit summary**. AI
 This appendix is the reference manual for the service behind the web UI.
 
 Copyright 2026 Roy Woods. Licensed under the Apache License, Version 2.0. Research and non-clinical use only; synthetic data only.
-**Feature hold** pending evaluation of the original source.
+The original feature hold was lifted narrowly for patient sign-in, expiring tokens, and read events.
 
 ### 1. Concepts
 
@@ -320,14 +325,20 @@ Copyright 2026 Roy Woods. Licensed under the Apache License, Version 2.0. Resear
 |---|---|---|
 | Database | `--database` or `VISITTRAY_DATABASE` | `visittray.sqlite3` |
 | Bind / TLS | `serve --host --port --tls-cert --tls-key --behind-tls-proxy` | `127.0.0.1:8082` |
-| Tokens | `create-token --actor NAME --role read|write|admin`, `list-tokens`, `revoke-token ID` | |
+| Tokens | `create-token --actor NAME --role read|write|admin`, `list-tokens`, `revoke-token ID` | staff tokens expire after 30 days |
+| Patient enrollment | `create-enrollment --person-id ID` or `POST /admin/enrollments` | code shown once; default 24 hours |
 
 ### 3. API
 
 | Method | Path | Role | Notes |
 |---|---|---|---|
 | GET | `/health` | none | |
-| GET | `/people?role=&first_name=&last_name=&mrn=&limit=` | read | |
+| POST | `/auth/enroll` | none | `{code, device_label}` → access and refresh tokens |
+| POST | `/auth/refresh` | none | `{refresh_token}`; rotation; reuse revokes the chain |
+| POST | `/auth/logout` | any | revokes the token chain |
+| GET | `/me` | any | principal type, subject, expiry |
+| POST | `/admin/enrollments` | admin | `{person_id, ttl_hours}` |
+| GET | `/people?role=&first_name=&last_name=&mrn=&limit=` | read | patients see only themselves |
 | POST | `/people` | write | see README example |
 | GET | `/people/{id}` | read | |
 | POST | `/specializations` | write | `short_name`, `description` |
@@ -338,6 +349,8 @@ Copyright 2026 Roy Woods. Licensed under the Apache License, Version 2.0. Resear
 | POST | `/documents` | write | `patient_id`, `provider_id`, `document_type`, `summary`, `text`, `requested_by`, `created_at` |
 | GET | `/documents/{id}` | read | includes text and request |
 | POST | `/documents/{id}/request-decision` | write | `decision`, `decided_by` (provider id); pending requests only |
+| POST | `/documents/{id}/read-events` | patient | content-free observed access; `{event_id, session_id, scroll_pct, dwell_seconds, client}` |
+| GET | `/patients/{id}/engagement` | staff read | first/last read, counts; "Observed access only. Does not indicate understanding." |
 | GET | `/reviews?status=open|resolved&limit=` | read | |
 | POST | `/reviews` | write | `provider_name`, `referred_provider`, `patient_name`, `patient_mrn`, `document_date`, `summary`, `document_type`, `failure_reason`, `text` |
 | GET | `/reviews/{id}` | read | |

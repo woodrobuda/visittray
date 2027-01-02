@@ -71,6 +71,17 @@ def dump() -> dict:
             "parity",
         )
         resolved = pc.resolve_review(review["review_id"], "parity")
+        pc.create_token("parity-staff", "read")
+        enrollment = pc.create_enrollment(patient["person_id"], "parity")
+        session = pc.enroll(enrollment["code"], "parity-phone")
+        pc.record_read_event(
+            doc["document_id"],
+            patient["person_id"],
+            {"event_id": "parity-evt-1", "session_id": "parity", "scroll_pct": 50,
+             "dwell_seconds": 8, "client": "parity"},
+            f"patient-{patient['person_id']}",
+        )
+        engagement = pc.engagement(patient["person_id"], "parity")
         errors = {}
         try:
             pc.create_person({"first_name": "A"}, "parity")
@@ -102,6 +113,17 @@ def dump() -> dict:
             "documents": pc.list_documents("parity"),
             "reviews_resolved": pc.list_reviews("parity", "resolved"),
             "errors": errors,
+            "enrollment_person": enrollment["person_id"],
+            "enroll_person": session["person_id"],
+            "engagement": {
+                "patient_id": engagement["patient_id"],
+                "read_count": engagement["documents"][0]["read_count"] if engagement["documents"] else 0,
+                "notice": engagement["notice"],
+            },
+            "tokens": [
+                {k: row[k] for k in ("actor", "role", "principal_type", "legacy") if k in row}
+                for row in pc.list_tokens()
+            ],
         })
 
 

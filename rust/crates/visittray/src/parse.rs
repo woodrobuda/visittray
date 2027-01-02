@@ -5,7 +5,18 @@ use serde_json::Value;
 
 use crate::error::{AppError, BadRequest, Result};
 
-pub const SENSITIVE_KEYS: &[&str] = &["ssn", "password", "password_hash", "token", "secret", "api_key"];
+pub const SENSITIVE_KEYS: &[&str] = &[
+    "ssn",
+    "password",
+    "password_hash",
+    "token",
+    "secret",
+    "api_key",
+    "access_token",
+    "refresh_token",
+    "code",
+    "enrollment_code",
+];
 
 /// Strict boolean parsing: never treat a non-empty string as true.
 pub fn parse_bool(value: &Value, field: &str) -> Result<bool> {

@@ -66,6 +66,7 @@ class PlatformVault implements SecureVault {
 
 class VaultKeys {
   static const String token = 'visittray.auth.token';
+  static const String refreshToken = 'visittray.auth.refresh';
   static const String dbKey = 'visittray.db.key';
   static const String pinSalt = 'visittray.lock.pin_salt';
   static const String pinHash = 'visittray.lock.pin_hash';

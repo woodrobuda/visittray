@@ -48,6 +48,12 @@ pub enum Command {
         token_id: i64,
     },
     ListTokens,
+    CreateEnrollment {
+        #[arg(long)]
+        person_id: i64,
+        #[arg(long, default_value_t = 24)]
+        ttl_hours: i64,
+    },
     Ui {
         #[arg(long, default_value = "127.0.0.1")]
         host: String,
@@ -92,6 +98,14 @@ async fn run_inner(cli: Cli) -> Result<i32, AppError> {
         Command::RevokeToken { token_id } => {
             pc.store.revoke_token(token_id).await?;
             println!("revoked token {token_id}");
+            Ok(0)
+        }
+        Command::CreateEnrollment { person_id, ttl_hours } => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&pc.create_enrollment(person_id, "cli", Some(ttl_hours)).await?)
+                    .unwrap_or_else(|_| "{}".into())
+            );
             Ok(0)
         }
         Command::ListTokens => {
