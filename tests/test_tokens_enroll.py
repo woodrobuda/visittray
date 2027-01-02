@@ -88,7 +88,7 @@ def test_legacy_tokens_receive_expiry_on_migrate(tmp_path):
     assert rows[0]["expires_at"]
     with store.connect() as conn:
         versions = [r[0] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version")]
-    assert versions == [1, 2, 3]
+    assert versions == [1, 2, 3, 4]
 
 
 def test_read_events_are_idempotent_and_content_free(api):
@@ -96,6 +96,7 @@ def test_read_events_are_idempotent_and_content_free(api):
     doc = api.call("POST", "/documents", {"patient_id": patient_id, "provider_id": provider_id,
                                           "document_type": "visit-summary", "text": "secret-body"},
                    token=api.tokens["write"])[1]
+    api.call("POST", f"/documents/{doc['document_id']}/release", {}, token=api.tokens["write"])
     code = api.call("POST", "/admin/enrollments", {"person_id": patient_id}, token=api.tokens["admin"])[1]["code"]
     token = api.call("POST", "/auth/enroll", {"code": code})[1]["access_token"]
     body = {"event_id": "evt-1", "session_id": "s1", "scroll_pct": 80, "dwell_seconds": 15, "client": "test"}

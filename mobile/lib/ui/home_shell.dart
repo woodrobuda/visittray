@@ -37,10 +37,14 @@ class _HomeShellState extends State<HomeShell> {
     if (c.openMessage != null) {
       return ConversationPage(controller: c, document: c.openMessage!);
     }
+    if (c.openLearning != null) {
+      return LearningDetailPage(controller: c);
+    }
 
     final pages = <Widget>[
       VisitsPage(controller: c),
       MessagesPage(controller: c),
+      LearningPage(controller: c),
       TasksPage(controller: c),
       SettingsPage(controller: c),
     ];
@@ -66,6 +70,7 @@ class _HomeShellState extends State<HomeShell> {
         destinations: const <NavigationDestination>[
           NavigationDestination(icon: Icon(Icons.event), label: 'Visits'),
           NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: 'Messages'),
+          NavigationDestination(icon: Icon(Icons.menu_book_outlined), label: 'Learning'),
           NavigationDestination(icon: Icon(Icons.checklist), label: 'Tasks'),
           NavigationDestination(icon: Icon(Icons.security), label: 'Settings'),
         ],
@@ -318,6 +323,80 @@ class _SettingsPageState extends State<SettingsPage> {
         const SizedBox(height: 16),
         const Text('Non-clinical / research use only. Synthetic data only. Screenshots and backups are blocked on device.'),
       ],
+    );
+  }
+}
+
+class LearningPage extends StatelessWidget {
+  const LearningPage({super.key, required this.controller});
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final results = controller.documents
+        .where((ClinicalDocument d) =>
+            d.documentType == 'lab-summary' || d.documentType == 'diagnosis-notice' || d.documentType == 'visit-summary')
+        .toList();
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: <Widget>[
+        Text('Released items', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 8),
+        const Text('Synthetic demonstration, not clinical decision support.'),
+        const SizedBox(height: 12),
+        if (controller.notices.isNotEmpty)
+          ...controller.notices.map((Map<String, dynamic> n) => ListTile(
+                title: Text(n['text'] as String? ?? 'A new item is available'),
+                subtitle: const Text('Content-free notice'),
+              )),
+        Text('Results and notices', style: Theme.of(context).textTheme.titleMedium),
+        if (results.isEmpty) const Text('No released results yet.'),
+        ...results.map((ClinicalDocument d) => ListTile(
+              title: Text(d.summary.isEmpty ? d.documentType : d.summary),
+              subtitle: Text(d.documentType == 'diagnosis-notice'
+                  ? 'Synthetic demonstration, not clinical decision support'
+                  : d.documentType),
+              onTap: () => controller.openConversation(d),
+            )),
+        const SizedBox(height: 12),
+        Text('Learning', style: Theme.of(context).textTheme.titleMedium),
+        if (controller.learning.isEmpty) const Text('No learning items yet.'),
+        ...controller.learning.map((Map<String, dynamic> item) => ListTile(
+              title: Text(item['title'] as String? ?? 'Learning item'),
+              subtitle: Text(item['notice'] as String? ?? 'Synthetic demonstration, not clinical decision support'),
+              onTap: () => controller.openLearningItem(item),
+            )),
+      ],
+    );
+  }
+}
+
+class LearningDetailPage extends StatelessWidget {
+  const LearningDetailPage({super.key, required this.controller});
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final item = controller.openLearning ?? <String, dynamic>{};
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(item['title'] as String? ?? 'Learning'),
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          tooltip: 'Back to learning',
+          onPressed: controller.closeLearning,
+        ),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: <Widget>[
+          const Text('Synthetic demonstration, not clinical decision support.'),
+          const SizedBox(height: 8),
+          const Text('Observed access only. Does not indicate understanding.'),
+          const SizedBox(height: 16),
+          Text(item['body'] as String? ?? ''),
+        ],
+      ),
     );
   }
 }

@@ -139,7 +139,7 @@ impl Visittray {
         Ok(row.map(|r| r.get("role")))
     }
 
-    async fn require_role(&self, person_id: i64, role: &str, field: &str) -> Result<()> {
+    pub(crate) async fn require_role(&self, person_id: i64, role: &str, field: &str) -> Result<()> {
         match self.role_of(person_id).await? {
             Some(found) if found == role || found == "both" => Ok(()),
             _ => Err(AppError::bad(format!("{field} must identify a {role}"))),
@@ -495,7 +495,7 @@ impl Visittray {
         };
         let result = sqlx::query(
             "INSERT INTO documents(patient_id,provider_id,created_at,document_type,summary,referring_provider,\
-             other_provider) VALUES(?,?,?,?,?,?,?)",
+             other_provider,visibility) VALUES(?,?,?,?,?,?,?,?)",
         )
         .bind(patient_id)
         .bind(provider_id)
@@ -509,6 +509,11 @@ impl Visittray {
             false,
         )?)
         .bind(parse_text(obj.get("other_provider"), "other_provider", 200, false)?)
+        .bind(if doc_type == "patient-message" || doc_type == "patient-check-in" {
+            "patient"
+        } else {
+            "staff"
+        })
         .execute(&self.store.pool)
         .await?;
         let doc_id = result.last_insert_rowid();
@@ -549,15 +554,28 @@ impl Visittray {
         provider_id: Option<i64>,
         limit: &Value,
     ) -> Result<Vec<Value>> {
+        self.list_documents_filtered(actor, patient_id, provider_id, limit, false)
+            .await
+    }
+
+    pub async fn list_documents_filtered(
+        &self,
+        actor: &str,
+        patient_id: Option<i64>,
+        provider_id: Option<i64>,
+        limit: &Value,
+        released_only: bool,
+    ) -> Result<Vec<Value>> {
         let limit = parse_int(limit, "limit", Some(1), Some(500))?;
         let ids = sqlx::query(
             "SELECT document_id FROM documents WHERE (? IS NULL OR patient_id=?) AND (? IS NULL OR provider_id=?) \
-             ORDER BY created_at DESC LIMIT ?",
+             AND (?=0 OR visibility='patient') ORDER BY created_at DESC LIMIT ?",
         )
         .bind(patient_id)
         .bind(patient_id)
         .bind(provider_id)
         .bind(provider_id)
+        .bind(if released_only { 1 } else { 0 })
         .bind(limit)
         .fetch_all(&self.store.pool)
         .await?;
@@ -986,11 +1004,20 @@ impl Visittray {
     }
 
     pub async fn document_owner(&self, document_id: i64) -> Result<i64> {
-        let row = sqlx::query("SELECT patient_id FROM documents WHERE document_id=?")
+        let row = sqlx::query("SELECT patient_id, visibility FROM documents WHERE document_id=?")
             .bind(document_id)
             .fetch_optional(&self.store.pool)
             .await?;
         row.map(|r| r.get("patient_id"))
+            .ok_or_else(|| AppError::not_found(format!("No document found for id {document_id}")))
+    }
+
+    pub async fn document_visibility(&self, document_id: i64) -> Result<String> {
+        let row = sqlx::query("SELECT visibility FROM documents WHERE document_id=?")
+            .bind(document_id)
+            .fetch_optional(&self.store.pool)
+            .await?;
+        row.map(|r| r.get("visibility"))
             .ok_or_else(|| AppError::not_found(format!("No document found for id {document_id}")))
     }
 

@@ -40,11 +40,11 @@ def ensure_person_visible(store: SQLiteStore, principal: Principal, person_id: i
 
 def ensure_document_visible(store: SQLiteStore, principal: Principal, document_id: int) -> dict[str, Any]:
     with store.connect() as db:
-        row = db.execute("SELECT document_id, patient_id FROM documents WHERE document_id=?",
+        row = db.execute("SELECT document_id, patient_id, visibility FROM documents WHERE document_id=?",
                          (document_id,)).fetchone()
     if row is None:
         raise NotFound(f"No document found for id {document_id}")
-    if principal.is_patient and row["patient_id"] != principal.subject_person_id:
+    if principal.is_patient and (row["patient_id"] != principal.subject_person_id or row["visibility"] != "patient"):
         _audit_denied(store, principal, "document", document_id)
         raise NotFound(f"No document found for id {document_id}")
     return dict(row)

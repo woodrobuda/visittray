@@ -11,7 +11,7 @@ from .authz import (
     require_staff_route,
     scoped_patient_id,
 )
-from .core import BadRequest, Forbidden, JSONHandler, Principal, parse_int, parse_text, route
+from .core import BadRequest, Forbidden, JSONHandler, NotFound, Principal, parse_int, parse_text, route
 from .service import Visittray as PC
 
 Q = dict[str, str]
@@ -89,10 +89,29 @@ def create_appointment(s: PC, p: Principal, params: Q, q: Q, b: B):
     return 201, s.create_appointment(b, p.actor)
 
 
+def _require_service(p: Principal, scope: str) -> None:
+    if p.principal_type != "service" or scope not in (p.scopes or "").split():
+        raise Forbidden("service scope required")
+
+
+def _idempotent(s: PC, p: Principal, route_name: str, body: B, produce):
+    headers = getattr(s, "request_headers", {}) or {}
+    key = headers.get("Idempotency-Key") or headers.get("idempotency-key") or body.get("idempotency_key")
+    if key:
+        found = s.lookup_idempotency(str(key), p.actor, route_name, body)
+        if found:
+            return found
+    status, result = produce()
+    if key:
+        s.store_idempotency(str(key), p.actor, route_name, body, status, result)
+    return status, result
+
+
 def list_documents(s: PC, p: Principal, params: Q, q: Q, b: B):
     patient_id = scoped_patient_id(p, _opt(q, "patient_id"))
     provider_id = None if p.is_patient else _opt(q, "provider_id")
-    return 200, s.list_documents(p.actor, patient_id, provider_id, q.get("limit", "100"))
+    return 200, s.list_documents(p.actor, patient_id, provider_id, q.get("limit", "100"),
+                                 released_only=p.is_patient)
 
 
 def get_document(s: PC, p: Principal, params: Q, q: Q, b: B):
@@ -132,7 +151,70 @@ def engagement(s: PC, p: Principal, params: Q, q: Q, b: B):
     require_staff_route(p)
     patient_id = _id(params, "patient_id")
     ensure_patient_visible(s, p, patient_id)
+    if not s.staff_may_see_patient(p, patient_id):
+        raise NotFound(f"No person found for id {patient_id}")
     return 200, s.engagement(patient_id, p.actor)
+
+
+def release_document(s: PC, p: Principal, params: Q, q: Q, b: B):
+    require_staff_route(p)
+    p.require("write")
+    return 200, s.release_document(_id(params, "document_id"), p.actor)
+
+
+def list_learning(s: PC, p: Principal, params: Q, q: Q, b: B):
+    patient_id = scoped_patient_id(p, _opt(q, "patient_id"))
+    if p.principal_type == "service":
+        _require_service(p, "learning.read")
+    return 200, s.list_learning(patient_id, p.actor)
+
+
+def get_learning(s: PC, p: Principal, params: Q, q: Q, b: B):
+    item_id = _id(params, "item_id")
+    patient_id = p.subject_person_id if p.is_patient else None
+    return 200, s.get_learning(item_id, p.actor, patient_id)
+
+
+def learning_read(s: PC, p: Principal, params: Q, q: Q, b: B):
+    p.require_patient()
+    return 202, s.record_learning_read(_id(params, "item_id"), p.subject_person_id or 0, b, p.actor)
+
+
+def list_notifications(s: PC, p: Principal, params: Q, q: Q, b: B):
+    p.require_patient()
+    return 200, s.list_notifications(p.subject_person_id or 0, p.actor)
+
+
+def ack_notification(s: PC, p: Principal, params: Q, q: Q, b: B):
+    p.require_patient()
+    return 200, s.ack_notification(_id(params, "notification_id"), p.subject_person_id or 0, p.actor)
+
+
+def ingest_document(s: PC, p: Principal, params: Q, q: Q, b: B):
+    _require_service(p, "documents.write")
+    return _idempotent(s, p, "POST /integrations/documents", b, lambda: (201, s.ingest_release(b, p.actor)))
+
+
+def put_learning(s: PC, p: Principal, params: Q, q: Q, b: B):
+    _require_service(p, "learning.write")
+    ref = parse_text(params.get("external_ref"), "external_ref", 80, required=True)
+    return _idempotent(s, p, f"PUT /integrations/learning-items/{ref}", b,
+                       lambda: (200, s.put_learning_item(ref, b, p.actor)))
+
+
+def put_care_team(s: PC, p: Principal, params: Q, q: Q, b: B):
+    _require_service(p, "care_team.write")
+    return 200, s.put_care_team(b, p.actor)
+
+
+def put_identity(s: PC, p: Principal, params: Q, q: Q, b: B):
+    _require_service(p, "people.write")
+    return 200, s.put_identity(b.get("external_ref"), b.get("person_id"), p.actor)
+
+
+def poll_events(s: PC, p: Principal, params: Q, q: Q, b: B):
+    _require_service(p, "events.read")
+    return 200, s.poll_events(q.get("after"), q.get("limit", "100"), p.actor)
 
 
 def list_reviews(s: PC, p: Principal, params: Q, q: Q, b: B):
@@ -162,6 +244,9 @@ def audit(s: PC, p: Principal, params: Q, q: Q, b: B):
 
 PID, DID, RID = (r"(?P<person_id>[0-9]{1,12})", r"(?P<document_id>[0-9]{1,12})", r"(?P<review_id>[0-9]{1,12})")
 PAT = r"(?P<patient_id>[0-9]{1,12})"
+LID = r"(?P<item_id>[0-9]{1,12})"
+NID = r"(?P<notification_id>[0-9]{1,12})"
+EREF = r"(?P<external_ref>[A-Za-z0-9._-]{1,80})"
 
 
 class Handler(JSONHandler):
@@ -183,7 +268,18 @@ class Handler(JSONHandler):
         route("GET", rf"/documents/{DID}", "read", get_document),
         route("POST", rf"/documents/{DID}/request-decision", "write", decide),
         route("POST", rf"/documents/{DID}/read-events", "write", record_read_event),
+        route("POST", rf"/documents/{DID}/release", "write", release_document),
         route("GET", rf"/patients/{PAT}/engagement", "read", engagement),
+        route("GET", r"/learning", "read", list_learning),
+        route("GET", rf"/learning/{LID}", "read", get_learning),
+        route("POST", rf"/learning/{LID}/read-events", "write", learning_read),
+        route("GET", r"/notifications", "read", list_notifications),
+        route("POST", rf"/notifications/{NID}/ack", "read", ack_notification),
+        route("POST", r"/integrations/documents", "write", ingest_document),
+        route("PUT", rf"/integrations/learning-items/{EREF}", "write", put_learning),
+        route("PUT", r"/integrations/care-team", "write", put_care_team),
+        route("PUT", r"/integrations/identity-map", "write", put_identity),
+        route("GET", r"/integrations/events", "read", poll_events),
         route("GET", r"/reviews", "read", list_reviews),
         route("POST", r"/reviews", "write", add_review),
         route("GET", rf"/reviews/{RID}", "read", get_review),
