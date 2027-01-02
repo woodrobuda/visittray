@@ -43,14 +43,14 @@ def _person(row: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-class CommunicatorTools:
+class VisittrayTools:
     def __init__(self, source: ReadOnlySQLite) -> None:
         self.db = source
 
     def _counts(self, sql: str) -> dict[str, int]:
         return {str(r["k"]): r["n"] for r in self.db.rows(sql)}
 
-    def communicator_summary(self, _args: dict[str, Any]) -> dict[str, Any]:
+    def visittray_summary(self, _args: dict[str, Any]) -> dict[str, Any]:
         return {
             "people_by_role": self._counts("SELECT role AS k, COUNT(*) AS n FROM people GROUP BY role"),
             "appointments": self.db.scalar("SELECT COUNT(*) FROM appointments"),
@@ -133,10 +133,10 @@ class CommunicatorTools:
         obj = "object"
         return [
             Tool(
-                "communicator_summary",
+                "visittray_summary",
                 "Counts of people by role, appointments, documents by type, provider "
                 "requests and review queue by status.",
-                self.communicator_summary,
+                self.visittray_summary,
             ),
             Tool("list_specializations", "Provider specializations with provider counts.", self.list_specializations),
             Tool(
@@ -201,7 +201,7 @@ def build(env: Mapping[str, str] | None = None) -> Runtime:
     source = ReadOnlySQLite(source_env.get("VISITTRAY_DATABASE", "visittray.sqlite3"))
     spec = AdapterSpec(
         app_name="visittray",
-        tools=CommunicatorTools(source).tools(),
+        tools=VisittrayTools(source).tools(),
         system_prompt=SYSTEM_PROMPT,
         how_to_apply=HOW_TO_APPLY,
         extra_sensitive_keys=(

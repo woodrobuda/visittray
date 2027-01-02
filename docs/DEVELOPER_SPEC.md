@@ -38,7 +38,7 @@ Default SQLite file and ports match Python (`8082` API, `8092` UI, `8765` AI cha
 
 ## 4. Extension points (frozen during the hold)
 
-DynaBase-style document search, role-based provider permissions, external clinical integrations
+Legacy document search, role-based provider permissions, external clinical integrations
 and any Sapphire-era screens are intentionally not implemented. Record the gap analysis against
 the original source before adding features.
 

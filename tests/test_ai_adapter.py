@@ -90,7 +90,7 @@ def seeded(tmp_path: Path) -> dict[str, Any]:
 def test_tools_are_read_only_and_masked(seeded: dict[str, Any]) -> None:
     before = hashlib.sha256(seeded["path"].read_bytes()).hexdigest()
     reg = build(seeded["env"]).registry
-    summary = reg.call(VIEWER, "communicator_summary", {})
+    summary = reg.call(VIEWER, "visittray_summary", {})
     assert summary["people_by_role"] == {"patient": 1, "provider": 1}
     assert summary["provider_requests_by_status"] == {"pending": 1} and summary["review_queue_by_status"] == {"open": 1}
     assert reg.call(VIEWER, "list_specializations", {})[0]["providers"] == 1
