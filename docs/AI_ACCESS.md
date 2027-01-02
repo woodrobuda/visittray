@@ -73,7 +73,7 @@ export PYTHONPATH=src
 | Tool | Minimum role | What it returns |
 |---|---|---|
 | `appointment_load` | viewer | Appointments per provider per day (aggregate). |
-| `communicator_summary` | viewer | Counts of people by role, appointments, documents by type, provider requests and review queue by status. |
+| `visittray_summary` | viewer | Counts of people by role, appointments, documents by type, provider requests and review queue by status. |
 | `document_overview` | analyst | Metadata for one document and its provider request (no text). |
 | `list_specializations` | viewer | Provider specializations with provider counts. |
 | `pending_provider_requests` | analyst | Provider requests awaiting a decision, oldest first (ids, type, age). |

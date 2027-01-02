@@ -26,5 +26,5 @@ CI-only tools (downloaded at CI time with SHA-256 verification, not redistribute
 Legacy third-party products referenced for design only (no code, binaries or documentation
 from them is included in this repository):
 
-* The original Visittray (the original host-named archive; Sapphire/Web, Sybase, DynaBase) — not in any
+* The original Visittray (the original host-named archive; Sapphire/Web, Sybase, a legacy document store) — not in any
   evaluated ZIP; not included. Its source has not been reviewed.
