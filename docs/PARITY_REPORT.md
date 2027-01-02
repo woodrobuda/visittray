@@ -7,13 +7,15 @@ Not a medical device. No real PHI.
 
 | Item | Value |
 |---|---|
-| `source_commit` | `62161a18b6e4b8ea6b6d09de2fe924d083d75f08` |
-| Verification | `git diff --quiet 62161a18b6e4b8ea6b6d09de2fe924d083d75f08 HEAD -- src/visittray tests` |
+| `source_commit` | `f486c9a0c78a42a01335778f829141d6801510df` |
+| Verification | `git diff --quiet f486c9a0c78a42a01335778f829141d6801510df HEAD -- src/visittray tests` |
 | Golden | `rust/parity/goldens/service.json` |
 | Harness | `python rust/parity/check.py --check` |
 | Result | **0 gap / 0 fail** (17 canonical keys, including enrollment and read events) |
 
-The Python baseline was updated on purpose for the narrow hold lift (ADR-001). Golden outputs were regenerated from that reference with synthetic data only.
+The Python baseline was updated on purpose for the narrow hold lift (ADR-001) and again for the Phase 2 patient channel (ADR-002). Golden outputs were regenerated from that reference with synthetic data only.
+
+Rust implements the Phase 2 routes. Header idempotency replay is complete in Python; Rust treats a repeated `external_ref` as the idempotent delivery. The Rust web console does not yet add the Learning pages; the Python console does.
 
 ## Counts
 
