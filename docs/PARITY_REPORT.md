@@ -7,8 +7,8 @@ Not a medical device. No real PHI.
 
 | Item | Value |
 |---|---|
-| `source_commit` | `f486c9a0c78a42a01335778f829141d6801510df` |
-| Verification | `git diff --quiet f486c9a0c78a42a01335778f829141d6801510df HEAD -- src/visittray tests` |
+| `source_commit` | `f9e3b7e2da9399ff0c1ee6ea263c82b3249ee415` |
+| Verification | `git diff --quiet f9e3b7e2da9399ff0c1ee6ea263c82b3249ee415 HEAD -- src/visittray tests` |
 | Golden | `rust/parity/goldens/service.json` |
 | Harness | `python rust/parity/check.py --check` |
 | Result | **0 gap / 0 fail** (17 canonical keys, including enrollment and read events) |
