@@ -55,8 +55,9 @@ Default SQLite file and ports match Python (`8082` API, `8092` UI, `8765` AI cha
 
 ## 5. Extension points still deferred
 
-Clinician release, learning items, service-token integration, care-team enforcement,
-and discharge revocation are not in this slice.
+Phase 2 adds clinician release, learning items, service-token integration, and optional
+care-team enforcement. See [INTEGRATION_CONTRACT.md](INTEGRATION_CONTRACT.md) and
+[ADR-002](ADR-002-patient-channel.md). Discharge revocation remains deferred.
 
 ## 6. Build, test, scan
 

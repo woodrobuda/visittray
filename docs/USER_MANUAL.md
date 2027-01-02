@@ -351,6 +351,12 @@ The original feature hold was lifted narrowly for patient sign-in, expiring toke
 | POST | `/documents/{id}/request-decision` | write | `decision`, `decided_by` (provider id); pending requests only |
 | POST | `/documents/{id}/read-events` | patient | content-free observed access; `{event_id, session_id, scroll_pct, dwell_seconds, client}` |
 | GET | `/patients/{id}/engagement` | staff read | first/last read, counts; "Observed access only. Does not indicate understanding." |
+| POST | `/documents/{id}/release` | staff write | makes the document visible to the owning patient |
+| GET | `/learning`, `/learning/{id}` | read | assigned learning items; patients see only their own |
+| GET | `/notifications` | patient | content-free notices |
+
+Patients see a staff document only after release. Synthetic flags are labelled
+`Synthetic demonstration, not clinical decision support`.
 | GET | `/reviews?status=open|resolved&limit=` | read | |
 | POST | `/reviews` | write | `provider_name`, `referred_provider`, `patient_name`, `patient_mrn`, `document_date`, `summary`, `document_type`, `failure_reason`, `text` |
 | GET | `/reviews/{id}` | read | |

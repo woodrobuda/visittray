@@ -486,7 +486,8 @@ class JSONHandler(BaseHTTPRequestHandler):
             params = match.groupdict() if match else {}
             raw_query = parse_qs(parsed.query, keep_blank_values=True, max_num_fields=50)
             query = {k: v[-1] for k, v in raw_query.items()}
-            body = self._read_json() if method == "POST" else {}
+            body = self._read_json() if method in {"POST", "PUT"} else {}
+            self.service.request_headers = {k: v for k, v in self.headers.items()}
             status, result = matched.func(self.service, principal, params, query, body)
             return self._send(status, result)
         except PayloadTooLarge:
@@ -514,7 +515,7 @@ class JSONHandler(BaseHTTPRequestHandler):
         self._dispatch("POST")
 
     def do_PUT(self) -> None:  # noqa: N802
-        self._send(405, {"error": "method not allowed"})
+        self._dispatch("PUT")
 
     do_DELETE = do_PUT  # noqa: N815
     do_PATCH = do_PUT  # noqa: N815

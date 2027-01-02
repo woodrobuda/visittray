@@ -24,6 +24,9 @@ def build_parser() -> argparse.ArgumentParser:
     enroll = sub.add_parser("create-enrollment", help="create a single-use patient enrollment code")
     enroll.add_argument("--person-id", type=int, required=True)
     enroll.add_argument("--ttl-hours", type=int, default=24)
+    service = sub.add_parser("create-service-token", help="create a scoped integration token")
+    service.add_argument("--actor", required=True)
+    service.add_argument("--scopes", required=True, help="space-separated scopes")
     return parser
 
 
@@ -33,6 +36,9 @@ def main(argv: list[str] | None = None) -> int:
         service = Visittray(args.database)
         if args.command == "ui":
             serve_ui(create_ui(service), args, "Visittray")
+            return 0
+        if args.command == "create-service-token":
+            print(service.create_token(args.actor, "write", principal_type="service", scopes=args.scopes))
             return 0
         if args.command == "create-enrollment":
             import json

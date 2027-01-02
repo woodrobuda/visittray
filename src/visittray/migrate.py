@@ -78,6 +78,12 @@ def apply_migrations(db: sqlite3.Connection, database: str) -> None:
                 "CREATE TABLE IF NOT EXISTS people ("
                 "person_id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT NOT NULL DEFAULT 'patient')"
             )
+        if version == 4:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS documents ("
+                "document_id INTEGER PRIMARY KEY AUTOINCREMENT, patient_id INTEGER, provider_id INTEGER, "
+                "created_at TEXT, document_type TEXT, summary TEXT, referring_provider TEXT, other_provider TEXT)"
+            )
         db.executescript(path.read_text(encoding="utf-8"))
         if version == 2:
             expiry = _staff_expiry(now)

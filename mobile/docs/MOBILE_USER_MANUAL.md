@@ -45,6 +45,8 @@ After the first successful open, set a 4–12 digit PIN. The app locks when idle
 
 - Upcoming and past visits for the configured synthetic patient id
 - Chronological clinic messages stored as documents
+- Released results, synthetic condition-flag notices, and clinician-approved learning items
+- Content-free notifications such as "A new learning item is available"
 - Check-in tasks and the offline sync queue
 - Security settings and the standing non-clinical disclaimer
 

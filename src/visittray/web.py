@@ -204,7 +204,14 @@ class WebUI(ApiBridge):
                                            ui.select("decided_by", "Deciding provider",
                                                      self._people(user, "provider"))]),
                                        "Record decision", confirm_only=True)))
-        elif d["request"] and d["request"]["status"] != "pending":
+        if user.has("write") and d.get("visibility") != "patient":
+            parts.append(ui.render(
+                "<fieldset><legend>Release to patient</legend>"
+                "<p>Patients see this document only after release. "
+                "Synthetic demonstration, not clinical decision support.</p>{f}</fieldset>",
+                f=ui.post_form(request, f"/documents/{did}/release", ui.Markup(""),
+                               "Release to patient", confirm_only=True)))
+        if d["request"] and d["request"]["status"] != "pending":
             parts.append(ui.render("<p class=\"muted\">Decided {s} by provider #{p} ({a}) at {t}.</p>",
                                    s=d["request"]["status"], p=d["request"]["decided_by"],
                                    a=d["request"]["decided_actor"], t=ui.when(d["request"]["decided_at"])))
@@ -305,6 +312,30 @@ class WebUI(ApiBridge):
         request.flash(f"Review item #{rid} resolved.")
         return ui.redirect("/reviews")
 
+    def document_release(self, request: ui.Request) -> ui.Response:
+        did = self._id(request, "document_id")
+        ui.require_confirmation(request.form, reason_required=False)
+        self.call(request.user, "POST", f"/documents/{did}/release")
+        request.flash(f"Document #{did} released to the patient.")
+        return ui.redirect(f"/documents/{did}")
+
+    def learning(self, request: ui.Request) -> tuple[str, ui.Markup]:
+        rows = self.call(request.user, "GET", "/learning", {"limit": "200"})
+        table = ui.table(
+            ["Item", "Patient", "Title", "Status"],
+            [[ui.link(f"/learning/{r['item_id']}", f"#{r['item_id']}"), f"#{r['patient_id']}",
+              r["title"], r["status"]] for r in rows],
+            caption="Released learning items")
+        return "Learning", ui.render(
+            "<p>Clinician-approved education. Synthetic demonstration, not clinical decision support.</p>{t}",
+            t=table)
+
+    def learning_item(self, request: ui.Request) -> tuple[str, ui.Markup]:
+        item = self.call(request.user, "GET", f"/learning/{self._id(request, 'item_id')}")
+        return item["title"], ui.render(
+            "<p class=\"muted\">{n}</p><div class=\"card prose\">{b}</div>",
+            n=item.get("notice", ""), b=item.get("body", ""))
+
     def audit(self, request: ui.Request) -> tuple[str, ui.Markup]:
         events = self.call(request.user, "GET", "/audit", {"limit": "200"})
         return "Audit trail", ui.table(["When (UTC)", "Actor", "Action", "Entity", "Details"],
@@ -333,6 +364,10 @@ def create_ui(service: Visittray) -> ui.UIApp:
             ui.page("GET", rf"/documents/(?P<document_id>{num})", "read", web.document, "documents.view"),
             ui.page("POST", rf"/documents/(?P<document_id>{num})/decision", "write", web.document_decide,
                     "documents.decide"),
+            ui.page("POST", rf"/documents/(?P<document_id>{num})/release", "write", web.document_release,
+                    "documents.release"),
+            ui.page("GET", r"/learning", "read", web.learning, "learning"),
+            ui.page("GET", rf"/learning/(?P<item_id>{num})", "read", web.learning_item, "learning.view"),
             ui.page("GET", r"/reviews", "read", web.reviews, "reviews"),
             ui.page("GET", r"/reviews/new", "write", web.review_form, "reviews.new"),
             ui.page("POST", r"/reviews/new", "write", web.review_create, "reviews.create"),
@@ -342,7 +377,8 @@ def create_ui(service: Visittray) -> ui.UIApp:
             ui.page("GET", r"/audit", "admin", web.audit, "audit"),
         ),
         nav=(("/", "Overview", "read"), ("/people", "Directory", "read"), ("/appointments", "Appointments", "read"),
-             ("/documents", "Documents", "read"), ("/reviews", "Review queue", "read"),
+             ("/documents", "Documents", "read"), ("/learning", "Learning", "read"),
+             ("/reviews", "Review queue", "read"),
              ("/audit", "Audit trail", "admin")),
         login_help="Sign in with the API access token your operator created with "
                    "'visittray create-token'.",

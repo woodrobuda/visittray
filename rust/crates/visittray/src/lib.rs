@@ -5,6 +5,7 @@
 //! No real PHI.
 
 pub mod api;
+pub mod channel;
 pub mod cli;
 pub mod error;
 pub mod migrate;

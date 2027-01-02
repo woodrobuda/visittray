@@ -176,6 +176,30 @@ class VisittrayClient {
     return ClinicalDocument.fromJson(Map<String, dynamic>.from(response.jsonBody as Map));
   }
 
+  Future<List<Map<String, dynamic>>> listLearning() async {
+    final response = await _call('GET', '/learning');
+    return (response.jsonBody as List<dynamic>).map((dynamic e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
+  Future<Map<String, dynamic>> getLearning(int itemId) async {
+    final response = await _call('GET', '/learning/$itemId');
+    return Map<String, dynamic>.from(response.jsonBody as Map);
+  }
+
+  Future<void> recordLearningRead(int itemId) async {
+    await _call('POST', '/learning/$itemId/read-events', body: <String, dynamic>{
+      'event_id': 'mobile-learn-$itemId-${DateTime.now().toUtc().millisecondsSinceEpoch}',
+      'scroll_pct': 100,
+      'dwell_seconds': 1,
+      'client': 'mobile/1.0',
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> listNotifications() async {
+    final response = await _call('GET', '/notifications');
+    return (response.jsonBody as List<dynamic>).map((dynamic e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
   Future<ClinicalDocument> createDocument(Map<String, dynamic> body, {required String idempotencyKey}) async {
     final payload = <String, dynamic>{
       'patient_id': InputValidation.integer(body['patient_id'], 'patient_id', minimum: 1),

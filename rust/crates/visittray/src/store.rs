@@ -380,6 +380,18 @@ impl Store {
         }))
     }
 
+    pub async fn create_service_token(&self, actor: &str, scopes: &str) -> Result<String> {
+        let token = self
+            .create_token_ex(actor, "write", "service", None, "access", None, "", "", "cli")
+            .await?;
+        sqlx::query("UPDATE api_tokens SET scopes=? WHERE token_sha256=?")
+            .bind(scopes)
+            .bind(Self::digest(&token))
+            .execute(&self.pool)
+            .await?;
+        Ok(token)
+    }
+
     pub async fn lookup_refresh(&self, token: &str) -> Result<Option<Value>> {
         if token.is_empty() || token.len() > 256 {
             return Ok(None);

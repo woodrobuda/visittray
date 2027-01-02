@@ -41,7 +41,21 @@ pub fn router(state: ApiState) -> Router {
         .route("/documents/:document_id", get(get_document))
         .route("/documents/:document_id/request-decision", post(decide))
         .route("/documents/:document_id/read-events", post(record_read_event))
+        .route("/documents/:document_id/release", post(release_document))
         .route("/patients/:patient_id/engagement", get(engagement))
+        .route("/learning", get(list_learning))
+        .route("/learning/:item_id", get(get_learning))
+        .route("/learning/:item_id/read-events", post(learning_read))
+        .route("/notifications", get(list_notifications))
+        .route("/notifications/:notification_id/ack", post(ack_notification))
+        .route("/integrations/documents", post(ingest_document))
+        .route(
+            "/integrations/learning-items/:external_ref",
+            axum::routing::put(put_learning),
+        )
+        .route("/integrations/care-team", axum::routing::put(put_care_team))
+        .route("/integrations/identity-map", axum::routing::put(put_identity))
+        .route("/integrations/events", get(poll_events))
         .route("/reviews", get(list_reviews).post(add_review))
         .route("/reviews/:review_id", get(get_review))
         .route("/reviews/:review_id/resolve", post(resolve_review))
@@ -83,6 +97,11 @@ fn known_path(path: &str) -> bool {
         || path == "/documents"
         || path.starts_with("/documents/")
         || path.starts_with("/patients/")
+        || path == "/learning"
+        || path.starts_with("/learning/")
+        || path == "/notifications"
+        || path.starts_with("/notifications/")
+        || path.starts_with("/integrations/")
         || path == "/reviews"
         || path.starts_with("/reviews/")
         || path == "/audit"
@@ -220,7 +239,8 @@ async fn deny_person(state: &ApiState, p: &Principal, person_id: i64) -> Result<
 
 async fn deny_document(state: &ApiState, p: &Principal, document_id: i64) -> Result<(), AppError> {
     let owner = state.pc.document_owner(document_id).await?;
-    if p.is_patient() && p.subject_person_id != Some(owner) {
+    let visible = state.pc.document_visibility(document_id).await.unwrap_or_default();
+    if p.is_patient() && (p.subject_person_id != Some(owner) || visible != "patient") {
         state
             .pc
             .store
@@ -535,7 +555,10 @@ async fn list_documents(
             opt_id(&query, "provider_id")?
         };
         let limit = json!(query.get("limit").map(String::as_str).unwrap_or("100"));
-        state.pc.list_documents(&p.actor, patient_id, provider_id, &limit).await
+        state
+            .pc
+            .list_documents_filtered(&p.actor, patient_id, provider_id, &limit, p.is_patient())
+            .await
     }
     .await;
     match result {
@@ -771,6 +794,260 @@ async fn audit(
         .await
     {
         Ok(v) => json_response(StatusCode::OK, json!(v), state.tls_enabled, None),
+        Err(e) => map_error(e, state.tls_enabled),
+    }
+}
+
+fn require_service(p: &Principal, scope: &str) -> Result<(), AppError> {
+    if p.principal_type == "service" && p.scopes.split_whitespace().any(|s| s == scope) {
+        Ok(())
+    } else {
+        Err(AppError::forbidden("service scope required"))
+    }
+}
+
+async fn release_document(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(document_id): Path<String>,
+) -> Response {
+    let p = match principal(&state, &headers).await {
+        Ok(p) => p,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    if let Err(e) = p.require("write").and_then(|_| staff_only(&p)) {
+        return map_error(e, state.tls_enabled);
+    }
+    match path_id(&document_id, "document_id") {
+        Err(e) => map_error(e, state.tls_enabled),
+        Ok(id) => match state.pc.release_document(id, &p.actor).await {
+            Ok(v) => json_response(StatusCode::OK, v, state.tls_enabled, None),
+            Err(e) => map_error(e, state.tls_enabled),
+        },
+    }
+}
+
+async fn list_learning(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let p = match principal(&state, &headers).await {
+        Ok(p) => p,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    if let Err(e) = p.require("read") {
+        return map_error(e, state.tls_enabled);
+    }
+    let patient_id = if p.is_patient() {
+        p.subject_person_id
+    } else {
+        opt_id(&query, "patient_id").ok().flatten()
+    };
+    match state.pc.list_learning(patient_id, &p.actor).await {
+        Ok(v) => json_response(StatusCode::OK, json!(v), state.tls_enabled, None),
+        Err(e) => map_error(e, state.tls_enabled),
+    }
+}
+
+async fn get_learning(State(state): State<ApiState>, headers: HeaderMap, Path(item_id): Path<String>) -> Response {
+    let p = match principal(&state, &headers).await {
+        Ok(p) => p,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    match path_id(&item_id, "item_id") {
+        Err(e) => map_error(e, state.tls_enabled),
+        Ok(id) => match state
+            .pc
+            .get_learning(id, &p.actor, if p.is_patient() { p.subject_person_id } else { None })
+            .await
+        {
+            Ok(v) => json_response(StatusCode::OK, v, state.tls_enabled, None),
+            Err(e) => map_error(e, state.tls_enabled),
+        },
+    }
+}
+
+async fn learning_read(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(item_id): Path<String>,
+    body: Bytes,
+) -> Response {
+    let p = match principal(&state, &headers).await {
+        Ok(p) => p,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    if let Err(e) = p.require_patient() {
+        return map_error(e, state.tls_enabled);
+    }
+    let parsed = match read_json(&body) {
+        Ok(v) => v,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    match path_id(&item_id, "item_id") {
+        Err(e) => map_error(e, state.tls_enabled),
+        Ok(id) => match state
+            .pc
+            .record_learning_read(id, p.subject_person_id.unwrap_or(0), &parsed, &p.actor)
+            .await
+        {
+            Ok(v) => json_response(StatusCode::ACCEPTED, v, state.tls_enabled, None),
+            Err(e) => map_error(e, state.tls_enabled),
+        },
+    }
+}
+
+async fn list_notifications(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    let p = match principal(&state, &headers).await {
+        Ok(p) => p,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    if let Err(e) = p.require_patient() {
+        return map_error(e, state.tls_enabled);
+    }
+    match state
+        .pc
+        .list_notifications(p.subject_person_id.unwrap_or(0), &p.actor)
+        .await
+    {
+        Ok(v) => json_response(StatusCode::OK, json!(v), state.tls_enabled, None),
+        Err(e) => map_error(e, state.tls_enabled),
+    }
+}
+
+async fn ack_notification(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(notification_id): Path<String>,
+) -> Response {
+    let p = match principal(&state, &headers).await {
+        Ok(p) => p,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    if let Err(e) = p.require_patient() {
+        return map_error(e, state.tls_enabled);
+    }
+    match path_id(&notification_id, "notification_id") {
+        Err(e) => map_error(e, state.tls_enabled),
+        Ok(id) => match state
+            .pc
+            .ack_notification(id, p.subject_person_id.unwrap_or(0), &p.actor)
+            .await
+        {
+            Ok(v) => json_response(StatusCode::OK, v, state.tls_enabled, None),
+            Err(e) => map_error(e, state.tls_enabled),
+        },
+    }
+}
+
+async fn ingest_document(State(state): State<ApiState>, headers: HeaderMap, body: Bytes) -> Response {
+    let p = match principal(&state, &headers).await {
+        Ok(p) => p,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    if let Err(e) = require_service(&p, "documents.write") {
+        return map_error(e, state.tls_enabled);
+    }
+    let parsed = match read_json(&body) {
+        Ok(v) => v,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    match state.pc.ingest_release(&parsed, &p.actor).await {
+        Ok(v) => json_response(StatusCode::CREATED, v, state.tls_enabled, None),
+        Err(e) => map_error(e, state.tls_enabled),
+    }
+}
+
+async fn put_learning(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(external_ref): Path<String>,
+    body: Bytes,
+) -> Response {
+    let p = match principal(&state, &headers).await {
+        Ok(p) => p,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    if let Err(e) = require_service(&p, "learning.write") {
+        return map_error(e, state.tls_enabled);
+    }
+    let parsed = match read_json(&body) {
+        Ok(v) => v,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    match state.pc.put_learning_item(&external_ref, &parsed, &p.actor).await {
+        Ok(v) => json_response(StatusCode::OK, v, state.tls_enabled, None),
+        Err(e) => map_error(e, state.tls_enabled),
+    }
+}
+
+async fn put_care_team(State(state): State<ApiState>, headers: HeaderMap, body: Bytes) -> Response {
+    let p = match principal(&state, &headers).await {
+        Ok(p) => p,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    if let Err(e) = require_service(&p, "care_team.write") {
+        return map_error(e, state.tls_enabled);
+    }
+    let parsed = match read_json(&body) {
+        Ok(v) => v,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    match state.pc.put_care_team(&parsed, &p.actor).await {
+        Ok(v) => json_response(StatusCode::OK, v, state.tls_enabled, None),
+        Err(e) => map_error(e, state.tls_enabled),
+    }
+}
+
+async fn put_identity(State(state): State<ApiState>, headers: HeaderMap, body: Bytes) -> Response {
+    let p = match principal(&state, &headers).await {
+        Ok(p) => p,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    if let Err(e) = require_service(&p, "people.write") {
+        return map_error(e, state.tls_enabled);
+    }
+    let parsed = match read_json(&body) {
+        Ok(v) => v,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    match state
+        .pc
+        .put_identity(
+            parsed.get("external_ref").unwrap_or(&Value::Null),
+            parsed.get("person_id").unwrap_or(&Value::Null),
+            &p.actor,
+        )
+        .await
+    {
+        Ok(v) => json_response(StatusCode::OK, v, state.tls_enabled, None),
+        Err(e) => map_error(e, state.tls_enabled),
+    }
+}
+
+async fn poll_events(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let p = match principal(&state, &headers).await {
+        Ok(p) => p,
+        Err(e) => return map_error(e, state.tls_enabled),
+    };
+    if let Err(e) = require_service(&p, "events.read") {
+        return map_error(e, state.tls_enabled);
+    }
+    match state
+        .pc
+        .poll_events(
+            query.get("after").map(String::as_str),
+            query.get("limit").map(String::as_str).unwrap_or("100"),
+            &p.actor,
+        )
+        .await
+    {
+        Ok(v) => json_response(StatusCode::OK, v, state.tls_enabled, None),
         Err(e) => map_error(e, state.tls_enabled),
     }
 }

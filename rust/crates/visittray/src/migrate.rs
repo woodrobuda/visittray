@@ -20,6 +20,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0003_read_events.sql",
         include_str!("../../../../src/visittray/migrations/0003_read_events.sql"),
     ),
+    (
+        "0004_patient_channel.sql",
+        include_str!("../../../../src/visittray/migrations/0004_patient_channel.sql"),
+    ),
 ];
 
 fn digest(sql: &str) -> String {
@@ -61,6 +65,15 @@ pub async fn apply_migrations(pool: &SqlitePool) -> Result<()> {
             sqlx::query(
                 "CREATE TABLE IF NOT EXISTS people (
                     person_id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT NOT NULL DEFAULT 'patient')",
+            )
+            .execute(pool)
+            .await?;
+        }
+        if version == 4 {
+            sqlx::query(
+                "CREATE TABLE IF NOT EXISTS documents (
+                    document_id INTEGER PRIMARY KEY AUTOINCREMENT, patient_id INTEGER, provider_id INTEGER,
+                    created_at TEXT, document_type TEXT, summary TEXT, referring_provider TEXT, other_provider TEXT)",
             )
             .execute(pool)
             .await?;

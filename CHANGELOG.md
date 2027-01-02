@@ -15,6 +15,8 @@ Copyright 2026 Roy Woods. Licensed under the Apache License, Version 2.0.
 - Patient enrollment codes, refresh-token rotation, schema migrations, and a
   route-by-principal authorization matrix test used as a CI gate.
 - Flutter patient sign-in with enrollment codes and automatic token refresh.
+- Phase 2 patient channel: clinician release, learning items, content-free notifications,
+  service-token integration, care-team rows, and a pollable first-open event feed.
 
 ### Added
 - Patient-facing Flutter iOS/Android app in `mobile/` with Keychain/Keystore token storage,

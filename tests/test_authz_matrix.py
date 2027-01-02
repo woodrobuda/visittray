@@ -30,6 +30,17 @@ COVERED = {
     ("GET", r"/reviews/(?P<review_id>[0-9]{1,12})"),
     ("POST", r"/reviews/(?P<review_id>[0-9]{1,12})/resolve"),
     ("GET", "/audit"),
+    ("POST", r"/documents/(?P<document_id>[0-9]{1,12})/release"),
+    ("GET", "/learning"),
+    ("GET", r"/learning/(?P<item_id>[0-9]{1,12})"),
+    ("POST", r"/learning/(?P<item_id>[0-9]{1,12})/read-events"),
+    ("GET", "/notifications"),
+    ("POST", r"/notifications/(?P<notification_id>[0-9]{1,12})/ack"),
+    ("POST", "/integrations/documents"),
+    ("PUT", r"/integrations/learning-items/(?P<external_ref>[A-Za-z0-9._-]{1,80})"),
+    ("PUT", "/integrations/care-team"),
+    ("PUT", "/integrations/identity-map"),
+    ("GET", "/integrations/events"),
 }
 
 # Expected status by principal. Patient B must not observe patient A objects.
@@ -64,6 +75,11 @@ CASES = (
     ("GET", "/audit", None, {"A": 403, "B": 403, "read": 403, "write": 403, "admin": 200}),
     ("GET", "/me", None, {"A": 200, "B": 200, "read": 200, "write": 200, "admin": 200}),
     ("POST", "/admin/enrollments", "enrollment", {"A": 403, "B": 403, "read": 403, "write": 403, "admin": 201}),
+    ("GET", "/learning", None, {"A": 200, "B": 200, "read": 200, "write": 200, "admin": 200}),
+    ("GET", "/notifications", None, {"A": 200, "B": 200, "read": 403, "write": 403, "admin": 403}),
+    ("POST", "/integrations/documents", "ingest", {"A": 403, "B": 403, "read": 403, "write": 403, "admin": 403}),
+    ("GET", "/integrations/events", None, {"A": 403, "B": 403, "read": 403, "write": 403, "admin": 403}),
+    ("POST", "/documents/{own_doc}/release", "release", {"A": 403, "B": 403, "read": 403, "write": 200, "admin": 200}),
 )
 
 
@@ -97,6 +113,8 @@ def _seed(api):
                                             "summary": "A", "text": "alpha", "requested_by": provider}, token=w)[1]
     doc_b = api.call("POST", "/documents", {"patient_id": b, "provider_id": provider, "document_type": "visit-summary",
                                             "summary": "B", "text": "beta", "requested_by": provider}, token=w)[1]
+    api.call("POST", f"/documents/{doc_a['document_id']}/release", {}, token=w)
+    api.call("POST", f"/documents/{doc_b['document_id']}/release", {}, token=w)
     review = api.call("POST", "/reviews", {"summary": "unlinked"}, token=w)[1]
     code_a = api.call("POST", "/admin/enrollments", {"person_id": a}, token=admin)[1]["code"]
     code_b = api.call("POST", "/admin/enrollments", {"person_id": b}, token=admin)[1]["code"]
@@ -178,6 +196,11 @@ def test_authorization_matrix(api):
                 body = {}
             elif kind == "enrollment":
                 body = {"person_id": seed["a"]}
+            elif kind == "ingest":
+                body = {"patient_id": seed["a"], "provider_id": seed["provider"],
+                        "document_type": "lab-summary", "external_ref": f"x-{actor}", "text": "n"}
+            elif kind == "release":
+                body = {}
             status, payload, _ = api.call(method, path, body, token=token)
             assert status == want, (method, template, actor, status, want, payload)
             if actor in {"A", "B"} and method == "GET" and template == "/documents" and status == 200:

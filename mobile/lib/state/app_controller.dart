@@ -64,6 +64,9 @@ class AppController extends ChangeNotifier {
   Person? patient;
   List<Appointment> appointments = <Appointment>[];
   List<ClinicalDocument> documents = <ClinicalDocument>[];
+  List<Map<String, dynamic>> learning = <Map<String, dynamic>>[];
+  List<Map<String, dynamic>> notices = <Map<String, dynamic>>[];
+  Map<String, dynamic>? openLearning;
   List<OutboxItem> outbox = <OutboxItem>[];
   Set<String> completedTasks = <String>{};
   bool aiBackendAvailable = false;
@@ -262,6 +265,8 @@ class AppController extends ChangeNotifier {
     try {
       appointments = await client.listAppointments(patientId: patientId!);
       documents = await client.listDocuments(patientId: patientId!);
+      learning = await client.listLearning();
+      notices = await client.listNotifications();
       await store.saveAppointments(appointments);
       await store.saveDocuments(documents);
       sync.client = client;
@@ -464,6 +469,23 @@ class AppController extends ChangeNotifier {
   void beginCheckIn(Appointment appointment) {
     openVisit = appointment;
     checkingIn = true;
+    notifyListeners();
+  }
+
+  Future<void> openLearningItem(Map<String, dynamic> item) async {
+    final client = _client;
+    if (client == null) {
+      openLearning = item;
+      notifyListeners();
+      return;
+    }
+    openLearning = await client.getLearning(item['item_id'] as int);
+    notifyListeners();
+    await client.recordLearningRead(item['item_id'] as int);
+  }
+
+  void closeLearning() {
+    openLearning = null;
     notifyListeners();
   }
 

@@ -27,13 +27,17 @@
     "status": "approved"
   },
   "document": {
+    "content_sha256": null,
     "created_at": "<ts>",
     "document_id": 1,
     "document_type": "visit-summary",
+    "external_ref": null,
     "other_provider": "",
     "patient_id": 1,
     "provider_id": 2,
     "referring_provider": "",
+    "released_at": null,
+    "released_by": null,
     "request": {
       "decided_actor": null,
       "decided_at": "<ts>",
@@ -43,18 +47,24 @@
       "requested_by": 2,
       "status": "pending"
     },
+    "source_system": null,
     "summary": "Follow-up visit",
-    "text": "synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic"
+    "text": "synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic",
+    "visibility": "staff"
   },
   "documents": [
     {
+      "content_sha256": null,
       "created_at": "<ts>",
       "document_id": 1,
       "document_type": "visit-summary",
+      "external_ref": null,
       "other_provider": "",
       "patient_id": 1,
       "provider_id": 2,
       "referring_provider": "",
+      "released_at": null,
+      "released_by": null,
       "request": {
         "decided_actor": "parity",
         "decided_at": "<ts>",
@@ -64,8 +74,10 @@
         "requested_by": 2,
         "status": "approved"
       },
+      "source_system": null,
       "summary": "Follow-up visit",
-      "text": "synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic"
+      "text": "synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic synthetic",
+      "visibility": "staff"
     }
   ],
   "engagement": {
